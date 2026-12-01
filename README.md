@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (1.0.0-rc.7).
+Experimental self-hosted AI gateway (1.0.0-rc.8).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -44,3 +44,5 @@ Install requirements-dev.txt and run python -m pytest -q.
 Apache-2.0.
 
 Experimental cross-protocol SSE conversion supports text and incremental function arguments when allow_translation=true. Native streaming is unchanged. See docs/protocols.md for limitations.
+
+RC8 adds per-key model policies, estimated daily budget gates, CSV export, manual retention, paginated accounting, round-robin routing and per-provider timeouts. Budget checks are not hard spending caps; concurrent and in-flight requests may exceed them.
