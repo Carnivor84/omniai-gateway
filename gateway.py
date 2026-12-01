@@ -60,7 +60,7 @@ async def lifespan(app):
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.11",lifespan=lifespan)
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.12",lifespan=lifespan)
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
