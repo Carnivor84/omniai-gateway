@@ -55,7 +55,7 @@ async def lifespan(app):
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.9",lifespan=lifespan)
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.10",lifespan=lifespan)
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
@@ -83,9 +83,13 @@ def configured(include_disabled=False, override=None):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds"}:
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window"}:
                 raise ValueError()
             if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
+                raise ValueError()
+            if "capabilities" in p and (not isinstance(p["capabilities"],list) or any(x not in ("chat","embeddings","images","rerank","audio_transcription","audio_speech","vision","reasoning","structured_output") for x in p["capabilities"])):
+                raise ValueError()
+            if "context_window" in p and (type(p["context_window"]) is not int or p["context_window"]<=0):
                 raise ValueError()
             url = urlsplit(p["base_url"])
             if url.scheme not in ("http","https") or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -332,6 +336,9 @@ async def proxy(request, protocol):
         candidates=[p for p in candidates if p.get("private") is True]
     if protocol=="responses":
         candidates=[p for p in configured() if p.get("protocol","openai")=="openai" and p.get("responses") is True and model in ("auto",p["model"],p.get("alias")) and (not (privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1") or p.get("private") is True)]
+    candidates=[p for p in candidates if "capabilities" not in p or "chat" in p["capabilities"] or protocol=="responses"]
+    if body.get("response_format"):
+        candidates=[p for p in candidates if "capabilities" not in p or "structured_output" in p["capabilities"]]
     if principal!="admin":
         policy=json.loads(storage.get_setting("policy:"+principal) or "{}")
         if "models" in policy:
@@ -462,3 +469,82 @@ async def messages(request: Request):
 @app.post("/v1/responses")
 async def responses(request: Request):
     return await proxy(request,"responses")
+
+SPECIALIZED={"embeddings":"/embeddings","images":"/images/generations","rerank":"/rerank","audio_speech":"/audio/speech"}
+
+async def specialized(request,capability):
+    principal=authorize(request,admin=False)
+    try:
+        body=await request.json()
+        if not isinstance(body,dict) or not isinstance(body.get("model","auto"),str):
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(400,"Invalid JSON request")
+    privacy=request.headers.get("x-gateway-privacy","standard")
+    if privacy not in ("standard","private"):
+        raise HTTPException(400,"Invalid privacy policy")
+    model=body.get("model","auto")
+    providers=[p for p in configured() if p.get("protocol","openai")=="openai" and capability in p.get("capabilities",[]) and model in ("auto",p["model"],p.get("alias"))]
+    if privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1":
+        providers=[p for p in providers if p.get("private") is True]
+    if principal!="admin":
+        policy=json.loads(storage.get_setting("policy:"+principal) or "{}")
+        if "models" in policy:
+            providers=[p for p in providers if p["model"] in policy["models"]]
+        if "daily_budget_usd" in policy:
+            raise HTTPException(403,"Specialized endpoints unavailable for budget-limited keys until cost accounting is supported")
+    if not storage.admit(principal):
+        raise HTTPException(429,"Gateway request quota exceeded")
+    storage.increment("requests")
+    storage.user_increment(principal,model,"requests")
+    for p in routing.order(providers):
+        token=os.getenv(p["key_env"],"")
+        headers={"Authorization":"Bearer "+token} if token else {}
+        storage.increment("attempts")
+        storage.user_increment(principal,p["model"],"attempts")
+        started=time.monotonic()
+        try:
+            async with httpx.AsyncClient(timeout=p.get("timeout_seconds",60),follow_redirects=False) as client:
+                result=await client.post(p["base_url"].rstrip("/")+SPECIALIZED[capability],json={**body,"model":p["model"]},headers=headers)
+        except httpx.RequestError:
+            routing.failure(p)
+            storage.increment("fallbacks")
+            continue
+        if result.status_code in (408,429,500,502,503,504):
+            routing.failure(p)
+            storage.increment("fallbacks")
+            continue
+        if not result.is_success:
+            raise HTTPException(result.status_code,"Upstream rejected request")
+        routing.success(p,time.monotonic()-started)
+        storage.increment("accepted")
+        if capability=="audio_speech":
+            media=result.headers.get("content-type","application/octet-stream").split(";")[0]
+            if not (media.startswith("audio/") or media=="application/octet-stream"):
+                raise HTTPException(502,"Unexpected audio response")
+            return Response(result.content,media_type=media)
+        try:
+            data=result.json()
+        except ValueError:
+            raise HTTPException(502,"Invalid upstream JSON")
+        if isinstance(data,dict):
+            accounting.record(data.get("usage",{}),p,principal)
+        return data
+    storage.increment("unavailable")
+    raise HTTPException(503,"No compatible provider available")
+
+@app.post("/v1/embeddings")
+async def embeddings(request:Request):
+    return await specialized(request,"embeddings")
+
+@app.post("/v1/images/generations")
+async def images(request:Request):
+    return await specialized(request,"images")
+
+@app.post("/v1/rerank")
+async def rerank(request:Request):
+    return await specialized(request,"rerank")
+
+@app.post("/v1/audio/speech")
+async def speech(request:Request):
+    return await specialized(request,"audio_speech")
