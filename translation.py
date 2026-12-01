@@ -81,6 +81,8 @@ def advanced(body,source,target):
     allowed.update({"output_config"} if target=="anthropic" else {"response_format"})
     if set(body)-allowed or body.get("stream"):
         raise ValueError("Unsupported advanced fields")
+    if not isinstance(body.get("messages"), list) or not body["messages"]:
+        raise ValueError("Expected messages")
     messages=list(body["messages"])
     out={k:v for k,v in body.items() if k not in ("messages","tools","system")}
     if source=="openai":
