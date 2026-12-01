@@ -1,0 +1,34 @@
+name: Docker smoke test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  docker-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t omniai-gateway:ci .
+      - name: Start container
+        run: |
+          docker run -d --name omniai-ci -p 127.0.0.1:8080:8080 -e GATEWAY_API_KEY=ci-only-test-key -e 'GATEWAY_PROVIDERS=[]' omniai-gateway:ci
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Check authentication and API
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/models)" = 401
+          curl -fsS -H 'Authorization: Bearer ci-only-test-key' http://127.0.0.1:8080/v1/models | python -c 'import json,sys; assert any(m["id"]=="auto" for m in json.load(sys.stdin)["data"])'
+          curl -fsS -H 'Authorization: Bearer ci-only-test-key' http://127.0.0.1:8080/admin/stats
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer ci-only-test-key' -H 'Content-Type: application/json' -d '{"model":"auto","messages":[{"role":"user","content":"Hello"}]}' http://127.0.0.1:8080/v1/chat/completions)" = 503
+      - name: Container logs
+        if: always()
+        run: docker logs omniai-ci || true
+      - name: Cleanup
+        if: always()
+        run: docker rm -f omniai-ci || true
