@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (1.0.0-rc.2).
+Experimental self-hosted AI gateway (1.0.0-rc.3).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -24,6 +24,8 @@ Experimental self-hosted AI gateway (1.0.0-rc.2).
 - Local inference and external LiteLLM proxy configuration: [guide](docs/local-providers.md).
 
 - Administrator-managed persistent provider configuration with environment-default reset.
+
+- Native Responses API passthrough for explicitly enabled upstreams; private-only routing and per-key daily quotas.
 
 ## Quickstart
 Copy .env.example to .env, configure a strong gateway key and authorized provider credentials, then run `docker compose up --build`. See [configuration](docs/quickstart.md).
