@@ -32,6 +32,8 @@ def admit(principal="admin"):
     periods = [("m:"+str(now//60),minute_limit),("d:"+str(now//86400),day_limit)]
     if principal != "admin":
         periods += [("u:"+principal+":"+str(now//60),int(os.getenv("GATEWAY_USER_RPM","0")))]
+    if principal != "admin":
+        periods += [("ud:"+principal+":"+str(now//86400),int(os.getenv("GATEWAY_USER_DAILY_REQUESTS","0")))]
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         for period, limit in periods:
@@ -43,6 +45,7 @@ def admit(principal="admin"):
         db.execute("DELETE FROM quota WHERE period LIKE 'm:%' AND period != ?",("m:"+str(now//60),))
         db.execute("DELETE FROM quota WHERE period LIKE 'd:%' AND period != ?",("d:"+str(now//86400),))
         db.execute("DELETE FROM quota WHERE period LIKE 'u:%' AND period NOT LIKE ?",("%:"+str(now//60),))
+        db.execute("DELETE FROM quota WHERE period LIKE 'ud:%' AND period NOT LIKE ?",("%:"+str(now//86400),))
         return True
 
 def add_key(digest):
