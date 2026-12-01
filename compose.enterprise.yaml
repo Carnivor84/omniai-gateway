@@ -28,6 +28,7 @@ services:
       retries: 20
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -48,6 +49,8 @@ services:
     volumes:
       - grafana-data:/var/lib/grafana
       - ./deploy/grafana-datasource.yml:/etc/grafana/provisioning/datasources/default.yml:ro
+      - ./deploy/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/default.yml:ro
+      - ./deploy/dashboards:/var/lib/grafana/dashboards:ro
     ports:
       - "127.0.0.1:3000:3000"
 volumes:
