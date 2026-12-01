@@ -11,3 +11,5 @@ OpenAI clients use /v1/chat/completions and Bearer authentication. Anthropic cli
 The gateway does not translate between protocols. Statistics persist in a Docker volume. GATEWAY_RPM and GATEWAY_DAILY_REQUESTS set global fixed-window limits (0 disables each). Non-streaming token usage is counted when reported by upstreams. Fallback can incur extra costs. Docker binds to loopback by default.
 
 Set GATEWAY_ROUTING to ordered, latency or cost. Cost uses a manually configured numeric cost_rank (lower is preferred), not actual billing. Latency uses observed response-header latency. Three consecutive transient failures open a process-local circuit for 30 seconds. Provider status is available at /admin/providers with gateway authentication.
+
+Optional provider fields input_usd_per_million and output_usd_per_million configure estimated USD cost. Streaming usage is counted only if the upstream sends usage events; cached tokens, tool fees and other billing adjustments are not included. The dashboard displays estimates and observed provider status.
