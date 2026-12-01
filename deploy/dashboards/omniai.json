@@ -1,0 +1,134 @@
+{
+  "title": "OmniAI Gateway",
+  "uid": "omniai",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "requests",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "omniai-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "omniai_requests"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "attempts",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "omniai-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "omniai_attempts"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "fallbacks",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "omniai-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "omniai_fallbacks"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "accepted",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "omniai-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "omniai_accepted"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "unavailable",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "omniai-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "omniai_unavailable"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "cache_hits",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "omniai-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "omniai_cache_hits"
+        }
+      ]
+    }
+  ]
+}
