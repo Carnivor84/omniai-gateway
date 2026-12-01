@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.12
+- Gemini and Vertex AI adapters; Vertex uses externally supplied OAuth tokens.
+- AWS Bedrock Converse via boto3 credential chain, non-streaming OpenAI chat routing and offline tests.
+- Automated Docker image build, container startup, health and authentication smoke checks.
+- Known limitations: no live cloud validation, no Bedrock streaming, no automatic Vertex token refresh; client compatibility and security review remain incomplete.
+
 ## 1.0.0-rc.9
 - Optional PostgreSQL and Redis, scoped roles, audit, provider config import/export, Prometheus and provisioned Grafana dashboard, offline SQLite migration utility.
 
