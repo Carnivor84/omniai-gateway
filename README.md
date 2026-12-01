@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (1.0.0-rc.3).
+Experimental self-hosted AI gateway (1.0.0-rc.4).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -8,7 +8,7 @@ Experimental self-hosted AI gateway (1.0.0-rc.3).
 - Streaming passthrough and ordered fallback before streaming begins.
 - Model aliases and automatic selection within each protocol.
 - API-key authentication and persistent SQLite request counters and global request quotas.
-- Responsive browser dashboard at /admin.
+- React/TypeScript dashboard at /ui/ (Docker build); classic dashboard at /admin.
 
 - Ordered, observed header-latency or configured cost-rank routing; process-local circuit breaker.
 - Authenticated provider status at /admin/providers.
