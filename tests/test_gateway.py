@@ -71,3 +71,13 @@ def test_provider_toggle(client,monkeypatch):
     assert [m["id"] for m in client.get("/v1/models",headers=AUTH).json()["data"]]==["auto"]
     assert client.put("/admin/providers/"+p["id"]+"/enabled",headers=AUTH,json={"enabled":True}).status_code==200
     assert "test-model" in [m["id"] for m in client.get("/v1/models",headers=AUTH).json()["data"]]
+
+def test_invalid_provider_protocol(client,monkeypatch):
+    monkeypatch.setenv("GATEWAY_PROVIDERS",'[{"base_url":"https://example.test/v1","model":"a","key_env":"A","protocol":"invalid"}]')
+    assert client.get("/v1/models",headers=AUTH).status_code==503
+
+def test_invalid_stream_type(client):
+    assert client.post("/v1/chat/completions",headers=AUTH,json={"stream":1}).status_code==400
+
+def test_invalid_model(client):
+    assert client.post("/v1/chat/completions",headers=AUTH,json={"model":[]}).status_code==400
