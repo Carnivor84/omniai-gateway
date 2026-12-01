@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 30s
+scrape_configs:
+  - job_name: omniai
+    metrics_path: /admin/metrics
+    authorization:
+      credentials_file: /run/secrets/metrics-token
+    static_configs:
+      - targets: ["gateway:8080"]
