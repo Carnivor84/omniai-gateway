@@ -16,6 +16,7 @@ import math
 from urllib.parse import urlsplit
 import storage
 import routing
+import capabilities
 import distributed
 import accounting
 import translation
@@ -87,7 +88,7 @@ def configured(include_disabled=False, override=None):
                 raise ValueError()
             if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
                 raise ValueError()
-            if "capabilities" in p and (not isinstance(p["capabilities"],list) or any(x not in ("chat","embeddings","images","rerank","audio_transcription","audio_speech","vision","reasoning","structured_output") for x in p["capabilities"])):
+            if "capabilities" in p and (not isinstance(p["capabilities"],list) or any(x not in ("chat","embeddings","images","rerank","audio_transcription","audio_speech","vision","reasoning","structured_output","pdf","audio_input","video_input") for x in p["capabilities"])):
                 raise ValueError()
             if "context_window" in p and (type(p["context_window"]) is not int or p["context_window"]<=0):
                 raise ValueError()
@@ -337,8 +338,7 @@ async def proxy(request, protocol):
     if protocol=="responses":
         candidates=[p for p in configured() if p.get("protocol","openai")=="openai" and p.get("responses") is True and model in ("auto",p["model"],p.get("alias")) and (not (privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1") or p.get("private") is True)]
     candidates=[p for p in candidates if "capabilities" not in p or "chat" in p["capabilities"] or protocol=="responses"]
-    if body.get("response_format"):
-        candidates=[p for p in candidates if "capabilities" not in p or "structured_output" in p["capabilities"]]
+    candidates=[p for p in candidates if capabilities.compatible(p,body)]
     if principal!="admin":
         policy=json.loads(storage.get_setting("policy:"+principal) or "{}")
         if "models" in policy:
@@ -548,3 +548,26 @@ async def rerank(request:Request):
 @app.post("/v1/audio/speech")
 async def speech(request:Request):
     return await specialized(request,"audio_speech")
+
+@app.get("/admin/discovery")
+async def discover_models(request:Request):
+    authorize(request)
+    results=[]
+    seen=set()
+    async with httpx.AsyncClient(timeout=10,follow_redirects=False) as client:
+        for p in configured(True):
+            identity=(p["base_url"],p["key_env"],p.get("protocol","openai"))
+            if identity in seen:
+                continue
+            seen.add(identity)
+            token=os.getenv(p["key_env"],"")
+            headers=({"x-api-key":token,"anthropic-version":"2023-06-01"} if identity[2]=="anthropic" else {"Authorization":"Bearer "+token}) if token else {}
+            try:
+                response=await client.get(p["base_url"].rstrip("/")+"/models",headers=headers)
+                response.raise_for_status()
+                data=response.json()
+                models=[m["id"] for m in data.get("data",[]) if isinstance(m,dict) and isinstance(m.get("id"),str)]
+                results.append({"provider":provider_id(p),"models":models})
+            except (httpx.HTTPError,ValueError,TypeError,AttributeError):
+                results.append({"provider":provider_id(p),"error":"Discovery unavailable"})
+    return results
