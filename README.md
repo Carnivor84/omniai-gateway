@@ -1,27 +1,22 @@
 # OmniAI Gateway
 
-A self-hosted experimental multi-provider AI gateway with ordered fallback for OpenAI-compatible chat endpoints.
+Experimental self-hosted AI gateway (0.2.0-dev).
 
-## Status
-
-Early development prototype (0.1.0-dev). Supports authenticated, non-streaming chat requests and fallback on transient upstream errors. Native Anthropic Messages API, streaming, dashboard and model-aware routing are planned, not implemented.
+## Features
+- OpenAI-compatible chat and model listing.
+- Native Anthropic Messages proxy to Anthropic-compatible upstreams.
+- Streaming passthrough and ordered fallback before streaming begins.
+- Model aliases and automatic selection within each protocol.
+- API-key authentication and in-memory request counters.
+- Minimal browser dashboard at /admin.
 
 ## Quickstart
+Copy .env.example to .env, configure a strong gateway key and authorized provider credentials, then run `docker compose up --build`. See [configuration](docs/quickstart.md).
 
-1. Copy `.env.example` to `.env` and set your own gateway secret and authorized upstream credentials.
-2. Run `docker compose up --build`.
-3. Check `http://localhost:8080/health`.
-
-See [the quickstart](docs/quickstart.md) for request details and limitations.
+## Limitations
+No cross-protocol translation, persistent usage accounting, pricing engine, rate limiting, or full Claude Code compatibility verification. Fallback may transmit requests to multiple providers and incur duplicate charges. No fallback after streaming begins. Use trusted providers only. Not production-ready.
 
 ## Development
-
-Install `requirements-dev.txt` and run `python -m pytest -q`.
-
-## Security
-
-Do not commit credentials. Use only trusted upstream endpoints. Fallback can transmit the same request to multiple providers and incur additional charges. Not production-ready.
-
-## License
+Install requirements-dev.txt and run python -m pytest -q.
 
 Apache-2.0.
