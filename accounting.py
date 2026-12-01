@@ -42,3 +42,16 @@ class SSEUsage:
                 pass
         if len(self.buffer)>1048576:
             self.buffer=b""
+
+def record_units(provider,principal,metric,units,price_field):
+    if type(units) is not int or units<0:
+        return
+    storage.increment(metric,units)
+    storage.user_increment(principal,provider["model"],metric,units)
+    if price_field not in provider:
+        storage.increment("unpriced_requests")
+        storage.user_increment(principal,provider["model"],"unpriced_requests")
+        return
+    cost=int(Decimal(str(provider[price_field]))*units*1000000000)
+    storage.increment("estimated_cost_usd_nanos",cost)
+    storage.user_increment(principal,provider["model"],"estimated_cost_usd_nanos",cost)
