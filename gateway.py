@@ -105,7 +105,7 @@ def configured(include_disabled=False, override=None):
                 raise ValueError()
             if p.get("protocol") in ("gemini","vertex") and (url.scheme!="https" or not p.get("allow_translation")):
                 raise ValueError()
-            if "aws_region" in p and (p.get("protocol")!="bedrock" or not isinstance(p["aws_region"],str) or not __import__("re").fullmatch(r"[a-z]{2}-[a-z]+-\\d",p["aws_region"])):
+            if "aws_region" in p and (p.get("protocol")!="bedrock" or not isinstance(p["aws_region"],str) or not __import__("re").fullmatch(r"[a-z]{2}-[a-z]+-[0-9]",p["aws_region"])):
                 raise ValueError()
             if p.get("protocol")=="bedrock" and ("aws_region" not in p or url.scheme!="https" or not p.get("allow_translation")):
                 raise ValueError()
