@@ -87,7 +87,7 @@ def configured(include_disabled=False, override=None):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window","image_usd_per_unit","speech_usd_per_character","transcription_usd_per_request","rerank_usd_per_request","tokenizer"}:
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window","image_usd_per_unit","speech_usd_per_character","transcription_usd_per_request","rerank_usd_per_request","tokenizer","azure_api_version"}:
                 raise ValueError()
             if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
                 raise ValueError()
@@ -103,6 +103,8 @@ def configured(include_disabled=False, override=None):
             if p.get("protocol","openai") not in ("openai","anthropic","gemini"):
                 raise ValueError()
             if p.get("protocol")=="gemini" and (url.scheme!="https" or not p.get("allow_translation")):
+                raise ValueError()
+            if "azure_api_version" in p and (p.get("protocol","openai")!="openai" or url.scheme!="https" or not isinstance(p["azure_api_version"],str) or not __import__("re").fullmatch(r"\d{4}-\d{2}-\d{2}(?:-preview)?",p["azure_api_version"])):
                 raise ValueError()
             if "alias" in p and (not isinstance(p["alias"],str) or not p["alias"]):
                 raise ValueError()
@@ -407,9 +409,17 @@ async def proxy(request, protocol):
         elif token:
             headers["Authorization"] = "Bearer " + token
         suffix = ("/models/"+quote(p["model"],safe="")+":generateContent") if target=="gemini" else {"anthropic":"/messages","openai":"/chat/completions","responses":"/responses"}[target]
+        upstream_url=p["base_url"].rstrip("/") + suffix
+        if p.get("azure_api_version"):
+            if target!="openai":
+                continue
+            headers.pop("Authorization",None)
+            if token:
+                headers["api-key"]=token
+            upstream_url=p["base_url"].rstrip("/")+"/openai/deployments/"+quote(p["model"],safe="")+suffix+"?api-version="+p["azure_api_version"]
         client = httpx.AsyncClient(timeout=p.get("timeout_seconds",60), follow_redirects=False)
         try:
-            upstream = client.build_request("POST", p["base_url"].rstrip("/") + suffix, json=payload if target=="gemini" else {**payload,"model":p["model"]}, headers=headers)
+            upstream = client.build_request("POST", upstream_url, json=payload if target=="gemini" else {**payload,"model":p["model"]}, headers=headers)
             response = await client.send(upstream, stream=True)
         except httpx.RequestError:
             await client.aclose()
@@ -519,7 +529,7 @@ async def specialized(request,capability):
     if privacy not in ("standard","private"):
         raise HTTPException(400,"Invalid privacy policy")
     model=body.get("model","auto")
-    providers=[p for p in configured() if p.get("protocol","openai")=="openai" and capability in p.get("capabilities",[]) and model in ("auto",p["model"],p.get("alias"))]
+    providers=[p for p in configured() if p.get("protocol","openai")=="openai" and not p.get("azure_api_version") and capability in p.get("capabilities",[]) and model in ("auto",p["model"],p.get("alias"))]
     if privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1":
         providers=[p for p in providers if p.get("private") is True]
     policy={}
@@ -630,7 +640,7 @@ async def transcriptions(request:Request):
         model=form.get("model","auto")
         if not isinstance(model,str):
             raise HTTPException(400,"Invalid model")
-        providers=[p for p in configured() if p.get("protocol","openai")=="openai" and "audio_transcription" in p.get("capabilities",[]) and model in ("auto",p["model"],p.get("alias"))]
+        providers=[p for p in configured() if p.get("protocol","openai")=="openai" and not p.get("azure_api_version") and "audio_transcription" in p.get("capabilities",[]) and model in ("auto",p["model"],p.get("alias"))]
         if privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1":
             providers=[p for p in providers if p.get("private") is True]
         policy={}
