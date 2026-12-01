@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc.7
+- Experimental bidirectional SSE text and function argument conversion.
+## 1.0.0-rc.6
+- Non-streaming function and image conversion.
+
 ## 1.0.0-rc.5
 - Per-key usage by UTC day and model, usage API, text-block and stop-sequence conversion.
 ## 1.0.0-rc.4
