@@ -3,6 +3,8 @@ import os
 import csv
 import io
 import logging
+import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 import json
 import secrets
@@ -20,7 +22,36 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, HTMLResponse, Response
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.8")
+async def maintenance():
+    while True:
+        try:
+            days=int(os.getenv("GATEWAY_USAGE_RETENTION_DAYS","0"))
+            if days>0:
+                await asyncio.to_thread(storage.purge_usage,days)
+            if os.getenv("GATEWAY_HEALTH_CHECK","0")=="1":
+                async with httpx.AsyncClient(timeout=10,follow_redirects=False) as client:
+                    for p in configured():
+                        token=os.getenv(p["key_env"],"")
+                        headers=({"x-api-key":token,"anthropic-version":"2023-06-01"} if p.get("protocol")=="anthropic" else {"Authorization":"Bearer "+token}) if token else {}
+                        try:
+                            r=await client.get(p["base_url"].rstrip("/")+"/models",headers=headers)
+                            routing.state(p).probe_status=r.status_code
+                        except httpx.RequestError:
+                            routing.state(p).probe_status=0
+        except Exception:
+            logging.getLogger("omniai").warning("maintenance_failed")
+        await asyncio.sleep(60)
+
+@asynccontextmanager
+async def lifespan(app):
+    task=asyncio.create_task(maintenance())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
+
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.8",lifespan=lifespan)
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
