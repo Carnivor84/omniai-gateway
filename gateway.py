@@ -571,3 +571,68 @@ async def discover_models(request:Request):
             except (httpx.HTTPError,ValueError,TypeError,AttributeError):
                 results.append({"provider":provider_id(p),"error":"Discovery unavailable"})
     return results
+
+@app.post("/v1/audio/transcriptions")
+async def transcriptions(request:Request):
+    principal=authorize(request,admin=False)
+    privacy=request.headers.get("x-gateway-privacy","standard")
+    if privacy not in ("standard","private"):
+        raise HTTPException(400,"Invalid privacy policy")
+    from starlette.datastructures import UploadFile
+    async with request.form(max_files=1,max_fields=12,max_part_size=65536) as form:
+        upload=form.get("file")
+        if not isinstance(upload,UploadFile):
+            raise HTTPException(400,"Audio file required")
+        audio=await upload.read(25*1024*1024+1)
+        if len(audio)>25*1024*1024:
+            raise HTTPException(413,"Audio file exceeds 25 MiB")
+        model=form.get("model","auto")
+        if not isinstance(model,str):
+            raise HTTPException(400,"Invalid model")
+        providers=[p for p in configured() if p.get("protocol","openai")=="openai" and "audio_transcription" in p.get("capabilities",[]) and model in ("auto",p["model"],p.get("alias"))]
+        if privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1":
+            providers=[p for p in providers if p.get("private") is True]
+        if principal!="admin":
+            policy=json.loads(storage.get_setting("policy:"+principal) or "{}")
+            if "models" in policy:
+                providers=[p for p in providers if p["model"] in policy["models"]]
+            if "daily_budget_usd" in policy:
+                raise HTTPException(403,"Audio accounting not supported for budget-limited keys")
+        if not storage.admit(principal):
+            raise HTTPException(429,"Gateway request quota exceeded")
+        storage.increment("requests")
+        storage.user_increment(principal,model,"requests")
+        fields={k:v for k,v in form.items() if k in ("language","prompt","response_format","temperature") and isinstance(v,str)}
+        for p in routing.order(providers):
+            token=os.getenv(p["key_env"],"")
+            headers={"Authorization":"Bearer "+token} if token else {}
+            storage.increment("attempts")
+            storage.user_increment(principal,p["model"],"attempts")
+            started=time.monotonic()
+            try:
+                async with httpx.AsyncClient(timeout=p.get("timeout_seconds",60),follow_redirects=False) as client:
+                    result=await client.post(p["base_url"].rstrip("/")+"/audio/transcriptions",headers=headers,data={**fields,"model":p["model"]},files={"file":(upload.filename or "audio",audio,upload.content_type or "application/octet-stream")})
+            except httpx.RequestError:
+                routing.failure(p)
+                storage.increment("fallbacks")
+                continue
+            if result.status_code in (408,429,500,502,503,504):
+                routing.failure(p)
+                storage.increment("fallbacks")
+                continue
+            if not result.is_success:
+                raise HTTPException(result.status_code,"Upstream rejected request")
+            routing.success(p,time.monotonic()-started)
+            storage.increment("accepted")
+            media=result.headers.get("content-type","").split(";")[0]
+            if media=="application/json":
+                try:
+                    data=result.json()
+                except ValueError:
+                    raise HTTPException(502,"Invalid upstream JSON")
+                if isinstance(data,dict):
+                    accounting.record(data.get("usage",{}),p,principal)
+                return data
+            return Response(result.content,media_type="text/plain")
+        storage.increment("unavailable")
+        raise HTTPException(503,"No compatible audio provider available")
