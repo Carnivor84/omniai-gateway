@@ -4,7 +4,10 @@ from fastapi.testclient import TestClient
 import gateway
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch,tmp_path):
+    monkeypatch.setenv('GATEWAY_DB',str(tmp_path/'test.sqlite3'))
+    monkeypatch.setenv('GATEWAY_RPM','0')
+    monkeypatch.setenv('GATEWAY_DAILY_REQUESTS','0')
     monkeypatch.setenv("GATEWAY_API_KEY","test-secret")
     monkeypatch.setenv("GATEWAY_PROVIDERS","[]")
     return TestClient(gateway.app)
@@ -38,3 +41,8 @@ def test_fallback(client,monkeypatch):
         return httpx.Response(200,json={"model":"b"})
     monkeypatch.setattr(gateway.httpx,"AsyncClient",lambda **kw:original(transport=httpx.MockTransport(handler),**kw))
     assert client.post("/v1/chat/completions",headers=AUTH,json={"model":"auto","messages":[]}).json()=={"model":"b"}
+
+def test_quota(client,monkeypatch):
+    monkeypatch.setenv('GATEWAY_DAILY_REQUESTS','1')
+    assert client.post('/v1/chat/completions',headers=AUTH,json={}).status_code==503
+    assert client.post('/v1/chat/completions',headers=AUTH,json={}).status_code==429
