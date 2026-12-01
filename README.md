@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (0.4.0-dev).
+Experimental self-hosted AI gateway (0.5.0-dev).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -8,16 +8,18 @@ Experimental self-hosted AI gateway (0.4.0-dev).
 - Streaming passthrough and ordered fallback before streaming begins.
 - Model aliases and automatic selection within each protocol.
 - API-key authentication and persistent SQLite request counters and global request quotas.
-- Minimal browser dashboard at /admin.
+- Responsive browser dashboard at /admin.
 
 - Ordered, observed header-latency or configured cost-rank routing; process-local circuit breaker.
 - Authenticated provider status at /admin/providers.
+
+- Streaming usage accounting when upstream reports usage; estimated USD cost from configured token prices.
 
 ## Quickstart
 Copy .env.example to .env, configure a strong gateway key and authorized provider credentials, then run `docker compose up --build`. See [configuration](docs/quickstart.md).
 
 ## Limitations
-No cross-protocol translation, streaming token accounting, pricing engine, per-user rate limiting, or full Claude Code compatibility verification. Fallback may transmit requests to multiple providers and incur duplicate charges. No fallback after streaming begins. Use trusted providers only. Not production-ready.
+No cross-protocol translation, exact billing reconciliation, per-user rate limiting, or full Claude Code compatibility verification. Fallback may transmit requests to multiple providers and incur duplicate charges. No fallback after streaming begins. Use trusted providers only. Not production-ready.
 
 ## Development
 Install requirements-dev.txt and run python -m pytest -q.
