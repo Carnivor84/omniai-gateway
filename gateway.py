@@ -4,6 +4,9 @@ import csv
 import io
 import logging
 import asyncio
+from collections import OrderedDict
+
+response_cache=OrderedDict()
 from contextlib import asynccontextmanager
 from pathlib import Path
 import json
@@ -77,7 +80,7 @@ def configured(include_disabled=False, override=None):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds"}:
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds"}:
                 raise ValueError()
             if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
                 raise ValueError()
@@ -88,6 +91,9 @@ def configured(include_disabled=False, override=None):
                 raise ValueError()
             if "alias" in p and (not isinstance(p["alias"],str) or not p["alias"]):
                 raise ValueError()
+            for field,maximum in (("retries",3),("cache_ttl_seconds",3600)):
+                if field in p and (type(p[field]) is not int or not 0<=p[field]<=maximum):
+                    raise ValueError()
             if "timeout_seconds" in p and (type(p["timeout_seconds"]) not in (int,float) or not 1<=p["timeout_seconds"]<=600):
                 raise ValueError()
             for field in ("cost_rank","input_usd_per_million","output_usd_per_million"):
@@ -115,12 +121,14 @@ async def write_provider_config(request: Request):
         configured(True,override=raw)
     except (ValueError,TypeError,HTTPException):
         raise HTTPException(400,"Invalid provider configuration")
+    response_cache.clear()
     storage.set_setting("providers",raw)
     return {"saved":True}
 
 @app.delete("/admin/config/providers")
 async def reset_provider_config(request: Request):
     authorize(request)
+    response_cache.clear()
     storage.set_setting("providers",None)
     return {"reset":True}
 
@@ -274,7 +282,7 @@ async def proxy(request, protocol):
     logging.getLogger("omniai").info(json.dumps({"event":"request_admitted","protocol":protocol}))
     storage.increment("requests")
     storage.user_increment(principal,model,"requests")
-    for p in routing.order(candidates):
+    for p in [p for p in routing.order(candidates) for _ in range(1+p.get("retries",0))]:
         target = "responses" if protocol=="responses" else p.get("protocol","openai")
         try:
             if body.get("stream") and protocol!=target:
@@ -286,6 +294,16 @@ async def proxy(request, protocol):
                 payload = translation.convert(body,protocol,target)
         except (ValueError,TypeError,KeyError,AttributeError):
             continue
+        cache_key=None
+        ttl=p.get("cache_ttl_seconds",0)
+        if ttl and protocol=="openai" and target=="openai" and not body.get("stream") and privacy=="standard" and os.getenv("GATEWAY_PRIVATE_ONLY")!="1" and not p.get("private") and body.get("temperature")==0 and not any(k in body for k in ("tools","functions","tool_choice")):
+            cache_key=hashlib.sha256(json.dumps([principal,p,body],sort_keys=True).encode()).hexdigest()
+            cached=response_cache.get(cache_key)
+            if cached and cached[0]>time.monotonic():
+                storage.increment("cache_hits")
+                storage.user_increment(principal,p["model"],"cache_hits")
+                return cached[1]
+            response_cache.pop(cache_key,None)
         started = time.monotonic()
         storage.increment("attempts")
         storage.user_increment(principal,p["model"],"attempts")
@@ -307,6 +325,7 @@ async def proxy(request, protocol):
         except httpx.RequestError:
             await client.aclose()
             routing.failure(p)
+            logging.getLogger("omniai").warning(json.dumps({"event":"upstream_retry_or_fallback","provider":provider_id(p)}))
             storage.increment("fallbacks")
             continue
         if response.status_code in (408,429,500,502,503,504):
@@ -346,7 +365,13 @@ async def proxy(request, protocol):
             accounting.record(usage,p,principal)
             storage.increment("accepted")
             try:
-                return translation.response(result,target,protocol)
+                converted=translation.response(result,target,protocol)
+                if cache_key and isinstance(converted,dict) and len(json.dumps(converted))<=262144:
+                    response_cache[cache_key]=(time.monotonic()+ttl,converted)
+                    while len(response_cache)>128:
+                        response_cache.popitem(last=False)
+                logging.getLogger("omniai").info(json.dumps({"event":"upstream_success","provider":provider_id(p),"elapsed_ms":round((time.monotonic()-started)*1000)}))
+                return converted
             except (ValueError, KeyError, TypeError):
                 raise HTTPException(502,"Unsupported upstream response")
         finally:
