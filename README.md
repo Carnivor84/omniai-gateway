@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (0.9.0-dev).
+Experimental self-hosted AI gateway (1.0.0-rc.1).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -28,6 +28,9 @@ Copy .env.example to .env, configure a strong gateway key and authorized provide
 
 ## Limitations
 No cross-protocol streaming or tool translation, exact billing reconciliation, or full Claude Code compatibility verification. Fallback may transmit requests to multiple providers and incur duplicate charges. No fallback after streaming begins. Use trusted providers only. Not production-ready.
+
+## Release candidate
+See [release checklist](docs/release-checklist.md). This is not a stable release.
 
 ## Development
 Install requirements-dev.txt and run python -m pytest -q.
