@@ -46,3 +46,19 @@ def test_quota(client,monkeypatch):
     monkeypatch.setenv('GATEWAY_DAILY_REQUESTS','1')
     assert client.post('/v1/chat/completions',headers=AUTH,json={}).status_code==503
     assert client.post('/v1/chat/completions',headers=AUTH,json={}).status_code==429
+
+def test_client_key_lifecycle(client):
+    issued=client.post("/admin/keys",headers=AUTH).json()
+    headers={"Authorization":"Bearer "+issued["key"]}
+    assert client.get("/v1/models",headers=headers).status_code==200
+    assert client.get("/admin/keys",headers=headers).status_code==401
+    assert client.delete("/admin/keys/"+issued["id"],headers=AUTH).status_code==200
+    assert client.get("/v1/models",headers=headers).status_code==401
+
+def test_client_rate_limit(client,monkeypatch):
+    monkeypatch.setenv("GATEWAY_USER_RPM","1")
+    a=client.post("/admin/keys",headers=AUTH).json()["key"]
+    b=client.post("/admin/keys",headers=AUTH).json()["key"]
+    for key in (a,b):
+        assert client.post("/v1/chat/completions",headers={"x-api-key":key},json={}).status_code==503
+    assert client.post("/v1/chat/completions",headers={"x-api-key":a},json={}).status_code==429
