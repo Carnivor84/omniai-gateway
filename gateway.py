@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import json
 import secrets
+import hashlib
 import storage
 import routing
 import accounting
@@ -11,15 +12,20 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.5.0-dev")
+app = FastAPI(title="OmniAI Gateway", version="0.6.0-dev")
 
 
-def authorize(request):
+def authorize(request, admin=True):
     key = os.environ.get("GATEWAY_API_KEY", "")
     auth = request.headers.get("authorization", "")
     supplied = request.headers.get("x-api-key") or (auth[7:] if auth.startswith("Bearer ") else "")
-    if not key or not secrets.compare_digest(supplied, key):
-        raise HTTPException(401, "Invalid gateway credentials")
+    if key and secrets.compare_digest(supplied, key):
+        return "admin"
+    if not admin and supplied:
+        digest = hashlib.sha256(supplied.encode()).hexdigest()
+        if storage.valid_key(digest):
+            return digest
+    raise HTTPException(401, "Invalid gateway credentials")
 
 def configured():
     try:
@@ -39,9 +45,28 @@ async def health():
 
 @app.get("/v1/models")
 async def models(request: Request):
-    authorize(request)
+    authorize(request, admin=False)
     names = sorted({p.get("alias", p["model"]) for p in configured()} | {"auto"})
     return {"object":"list","data":[{"id":n,"object":"model","owned_by":"gateway"} for n in names]}
+
+@app.post("/admin/keys")
+async def create_key(request: Request):
+    authorize(request)
+    token = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    storage.add_key(digest)
+    return {"id":digest,"key":token}
+
+@app.get("/admin/keys")
+async def list_keys(request: Request):
+    authorize(request)
+    return storage.list_keys()
+
+@app.delete("/admin/keys/{key_id}")
+async def revoke_key(key_id: str, request: Request):
+    authorize(request)
+    storage.revoke_key(key_id)
+    return {"revoked":True}
 
 @app.get("/admin/stats")
 async def metrics(request: Request):
@@ -58,7 +83,7 @@ async def dashboard():
     return Path(__file__).with_name("dashboard.html").read_text(encoding="utf-8")
 
 async def proxy(request, protocol):
-    authorize(request)
+    principal = authorize(request, admin=False)
     try:
         body = await request.json()
     except ValueError:
@@ -69,7 +94,7 @@ async def proxy(request, protocol):
         raise HTTPException(400, "Invalid stream flag")
     model = body.get("model", "auto")
     candidates = [p for p in configured() if p.get("protocol","openai")==protocol and model in ("auto",p["model"],p.get("alias"))]
-    if not storage.admit():
+    if not storage.admit(principal):
         raise HTTPException(429, "Gateway request quota exceeded")
     storage.increment("requests")
     for p in routing.order(candidates):
