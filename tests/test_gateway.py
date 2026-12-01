@@ -62,3 +62,12 @@ def test_client_rate_limit(client,monkeypatch):
     for key in (a,b):
         assert client.post("/v1/chat/completions",headers={"x-api-key":key},json={}).status_code==503
     assert client.post("/v1/chat/completions",headers={"x-api-key":a},json={}).status_code==429
+
+def test_provider_toggle(client,monkeypatch):
+    monkeypatch.setenv("GATEWAY_PROVIDERS",'[{"base_url":"https://example.test/v1","model":"test-model","key_env":"TEST"}]')
+    p=client.get("/admin/providers",headers=AUTH).json()[0]
+    assert p["enabled"]
+    assert client.put("/admin/providers/"+p["id"]+"/enabled",headers=AUTH,json={"enabled":False}).status_code==200
+    assert [m["id"] for m in client.get("/v1/models",headers=AUTH).json()["data"]]==["auto"]
+    assert client.put("/admin/providers/"+p["id"]+"/enabled",headers=AUTH,json={"enabled":True}).status_code==200
+    assert "test-model" in [m["id"] for m in client.get("/v1/models",headers=AUTH).json()["data"]]
