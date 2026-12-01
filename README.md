@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (0.5.0-dev).
+Experimental self-hosted AI gateway (0.6.0-dev).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -15,11 +15,13 @@ Experimental self-hosted AI gateway (0.5.0-dev).
 
 - Streaming usage accounting when upstream reports usage; estimated USD cost from configured token prices.
 
+- Revocable client keys, hashed at rest, with per-key minute limits and admin-only management.
+
 ## Quickstart
 Copy .env.example to .env, configure a strong gateway key and authorized provider credentials, then run `docker compose up --build`. See [configuration](docs/quickstart.md).
 
 ## Limitations
-No cross-protocol translation, exact billing reconciliation, per-user rate limiting, or full Claude Code compatibility verification. Fallback may transmit requests to multiple providers and incur duplicate charges. No fallback after streaming begins. Use trusted providers only. Not production-ready.
+No cross-protocol translation, exact billing reconciliation, or full Claude Code compatibility verification. Fallback may transmit requests to multiple providers and incur duplicate charges. No fallback after streaming begins. Use trusted providers only. Not production-ready.
 
 ## Development
 Install requirements-dev.txt and run python -m pytest -q.
