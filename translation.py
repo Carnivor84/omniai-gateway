@@ -3,7 +3,7 @@ import time
 def convert(body, source, target):
     if source == target:
         return body
-    allowed={"model","messages","max_tokens","temperature","top_p","stream"}
+    allowed={"model","messages","max_tokens","temperature","top_p","stream","stop","stop_sequences"}
     if source=="anthropic":
         allowed.add("system")
     if body.get("stream") or set(body)-allowed:
@@ -15,8 +15,17 @@ def convert(body, source, target):
     converted=[]
     systems=[]
     for m in messages:
-        if not isinstance(m,dict) or set(m)!={"role","content"} or not isinstance(m["content"],str):
+        if not isinstance(m,dict) or set(m)!={"role","content"}:
             raise ValueError("Only plain text messages supported")
+        if isinstance(m["content"],list):
+            parts=[]
+            for b in m["content"]:
+                if not isinstance(b,dict) or set(b)!={"type","text"} or b["type"]!="text" or not isinstance(b["text"],str):
+                    raise ValueError("Unsupported content block")
+                parts.append(b["text"])
+            m={**m,"content":"".join(parts)}
+        if not isinstance(m["content"],str):
+            raise ValueError("Unsupported content")
         if m["role"]=="system" and source=="openai" and not converted:
             systems.append(m["content"])
         elif m["role"] in ("user","assistant"):
@@ -31,6 +40,11 @@ def convert(body, source, target):
         if systems:
             out["system"]="\n".join(systems)
         out.setdefault("max_tokens",1024)
+    if source=="openai" and "stop" in out:
+        stops=out.pop("stop")
+        out["stop_sequences"]=[stops] if isinstance(stops,str) else stops
+    elif source=="anthropic" and "stop_sequences" in out:
+        out["stop"]=out.pop("stop_sequences")
     out["messages"]=converted
     return out
 
