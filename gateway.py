@@ -15,14 +15,14 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.9.0-dev")
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.1")
 
 
 def authorize(request, admin=True):
     key = os.environ.get("GATEWAY_API_KEY", "")
     auth = request.headers.get("authorization", "")
     supplied = request.headers.get("x-api-key") or (auth[7:] if auth.startswith("Bearer ") else "")
-    if key and secrets.compare_digest(supplied, key):
+    if key and secrets.compare_digest(supplied.encode(), key.encode()):
         return "admin"
     if not admin and supplied:
         digest = hashlib.sha256(supplied.encode()).hexdigest()
@@ -69,6 +69,16 @@ async def enable_provider(pid: str, request: Request):
         raise HTTPException(404, "Unknown provider")
     storage.set_provider_enabled(pid, body["enabled"])
     return {"enabled":body["enabled"]}
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/admin"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 @app.get("/health")
 async def health():
