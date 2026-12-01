@@ -16,6 +16,7 @@ import math
 from urllib.parse import urlsplit
 import storage
 import routing
+import distributed
 import accounting
 import translation
 import stream_translation
@@ -124,6 +125,7 @@ async def write_provider_config(request: Request):
     except (ValueError,TypeError,HTTPException):
         raise HTTPException(400,"Invalid provider configuration")
     response_cache.clear()
+    await asyncio.to_thread(distributed.invalidate)
     storage.set_setting("providers",raw)
     storage.audit("admin","config_update")
     return {"saved":True}
@@ -132,6 +134,7 @@ async def write_provider_config(request: Request):
 async def reset_provider_config(request: Request):
     authorize(request)
     response_cache.clear()
+    await asyncio.to_thread(distributed.invalidate)
     storage.set_setting("providers",None)
     storage.audit("admin","config_reset")
     return {"reset":True}
@@ -272,6 +275,7 @@ async def import_config(request:Request):
         raise HTTPException(400,"Invalid configuration")
     storage.set_setting("providers",raw)
     response_cache.clear()
+    await asyncio.to_thread(distributed.invalidate)
     storage.audit("admin","config_import")
     return {"saved":True}
 
@@ -354,8 +358,15 @@ async def proxy(request, protocol):
         cache_key=None
         ttl=p.get("cache_ttl_seconds",0)
         if ttl and protocol=="openai" and target=="openai" and not body.get("stream") and privacy=="standard" and os.getenv("GATEWAY_PRIVATE_ONLY")!="1" and not p.get("private") and body.get("temperature")==0 and not any(k in body for k in ("tools","functions","tool_choice")):
-            cache_key=hashlib.sha256(json.dumps([principal,p,body],sort_keys=True).encode()).hexdigest()
-            cached=response_cache.get(cache_key)
+            generation=await asyncio.to_thread(distributed.generation)
+            cache_key=hashlib.sha256(json.dumps([generation,principal,p,body],sort_keys=True).encode()).hexdigest() if generation is not None else None
+            if cache_key and os.getenv("GATEWAY_REDIS_URL"):
+                shared=await asyncio.to_thread(distributed.get,cache_key)
+                if shared is not None:
+                    storage.increment("cache_hits")
+                    storage.user_increment(principal,p["model"],"cache_hits")
+                    return shared
+            cached=response_cache.get(cache_key) if not os.getenv("GATEWAY_REDIS_URL") else None
             if cached and cached[0]>time.monotonic():
                 storage.increment("cache_hits")
                 storage.user_increment(principal,p["model"],"cache_hits")
@@ -424,7 +435,10 @@ async def proxy(request, protocol):
             try:
                 converted=translation.response(result,target,protocol)
                 if cache_key and isinstance(converted,dict) and len(json.dumps(converted))<=262144:
-                    response_cache[cache_key]=(time.monotonic()+ttl,converted)
+                    if os.getenv("GATEWAY_REDIS_URL"):
+                        await asyncio.to_thread(distributed.put,cache_key,converted,ttl)
+                    else:
+                        response_cache[cache_key]=(time.monotonic()+ttl,converted)
                     while len(response_cache)>128:
                         response_cache.popitem(last=False)
                 logging.getLogger("omniai").info(json.dumps({"event":"upstream_success","provider":provider_id(p),"elapsed_ms":round((time.monotonic()-started)*1000)}))
