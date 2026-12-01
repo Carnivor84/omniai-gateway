@@ -9,7 +9,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && useradd --uid 10001 --create-home gateway
-COPY gateway.py storage.py routing.py accounting.py translation.py advanced_translation.py stream_translation.py distributed.py capabilities.py budget.py provider_adapters.py dashboard.html .
+COPY bedrock_runtime.py gateway.py storage.py routing.py accounting.py translation.py advanced_translation.py stream_translation.py distributed.py capabilities.py budget.py provider_adapters.py dashboard.html .
 COPY --from=frontend /build/dist /app/frontend/dist
 RUN mkdir /data && chown gateway:gateway /data
 ENV GATEWAY_DB=/data/gateway.sqlite3
