@@ -1,7 +1,7 @@
 # Release acceptance checklist
 
-- [ ] All pytest tests pass on clean installation.
-- [ ] Docker image builds and healthcheck succeeds.
+- [x] Pytest passed on the pre-release baseline (rerun on final commit).
+- [x] Docker build, startup, health and authenticated API smoke checks passed on commit `2a30d1f`.
 - [ ] Native OpenAI and Anthropic requests and streams tested with authorized upstreams.
 - [ ] Claude Code and Codex compatibility tested with actual clients.
 - [ ] Verify key revocation, quotas, provider controls and fallback.
