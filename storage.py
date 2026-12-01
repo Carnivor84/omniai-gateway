@@ -13,6 +13,7 @@ def database():
             db.execute("CREATE TABLE IF NOT EXISTS api_keys (digest TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS disabled_providers (id TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS user_usage (principal TEXT, day TEXT, model TEXT, metric TEXT, value INTEGER NOT NULL, PRIMARY KEY(principal,day,model,metric))")
             yield db
     finally:
         db.close()
@@ -86,3 +87,14 @@ def set_setting(name,value):
             db.execute("DELETE FROM settings WHERE name=?",(name,))
         else:
             db.execute("INSERT INTO settings VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(name,value))
+
+def user_increment(principal,model,metric,value=1):
+    day=time.strftime("%Y-%m-%d",time.gmtime())
+    with database() as db:
+        db.execute("INSERT INTO user_usage VALUES (?,?,?,?,?) ON CONFLICT(principal,day,model,metric) DO UPDATE SET value=value+excluded.value",(principal,day,model,metric,value))
+
+def user_usage(principal=None):
+    with database() as db:
+        sql="SELECT principal,day,model,metric,value FROM user_usage"
+        rows=db.execute(sql+" WHERE principal=? ORDER BY day DESC",(principal,)) if principal is not None else db.execute(sql+" ORDER BY day DESC")
+        return [dict(zip(("principal","day","model","metric","value"),row)) for row in rows]
