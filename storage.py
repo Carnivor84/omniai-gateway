@@ -11,6 +11,7 @@ def database():
             db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS quota (period TEXT PRIMARY KEY, value INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS api_keys (digest TEXT PRIMARY KEY)")
+            db.execute("CREATE TABLE IF NOT EXISTS disabled_providers (id TEXT PRIMARY KEY)")
             yield db
     finally:
         db.close()
@@ -58,3 +59,14 @@ def list_keys():
 def revoke_key(digest):
     with database() as db:
         db.execute("DELETE FROM api_keys WHERE digest=?",(digest,))
+
+def disabled_providers():
+    with database() as db:
+        return {row[0] for row in db.execute("SELECT id FROM disabled_providers")}
+
+def set_provider_enabled(pid, enabled):
+    with database() as db:
+        if enabled:
+            db.execute("DELETE FROM disabled_providers WHERE id=?",(pid,))
+        else:
+            db.execute("INSERT OR IGNORE INTO disabled_providers VALUES (?)",(pid,))
