@@ -10,6 +10,7 @@ class State:
     successes: int = 0
 
 states = {}
+rotation = 0
 
 def identity(p):
     return (p.get("protocol","openai"),p["base_url"],p["model"],p["key_env"])
@@ -37,6 +38,11 @@ def order(providers):
         return sorted(available,key=lambda p:state(p).latency if state(p).successes else 0)
     if mode=="cost":
         return sorted(available,key=lambda p:float(p.get("cost_rank",float("inf"))))
+    if mode=='round_robin' and available:
+        global rotation
+        i=rotation%len(available)
+        rotation+=1
+        return available[i:]+available[:i]
     return available
 
 def report(providers):
