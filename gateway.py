@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.4")
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.5")
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
@@ -140,6 +140,15 @@ async def revoke_key(key_id: str, request: Request):
     storage.revoke_key(key_id)
     return {"revoked":True}
 
+@app.get("/admin/usage")
+async def all_usage(request: Request):
+    authorize(request)
+    return storage.user_usage()
+
+@app.get("/v1/usage")
+async def own_usage(request: Request):
+    return storage.user_usage(authorize(request,admin=False))
+
 @app.get("/admin/stats")
 async def metrics(request: Request):
     authorize(request)
@@ -180,6 +189,7 @@ async def proxy(request, protocol):
     if not storage.admit(principal):
         raise HTTPException(429, "Gateway request quota exceeded")
     storage.increment("requests")
+    storage.user_increment(principal,model,"requests")
     for p in routing.order(candidates):
         target = "responses" if protocol=="responses" else p.get("protocol","openai")
         try:
@@ -188,6 +198,7 @@ async def proxy(request, protocol):
             continue
         started = time.monotonic()
         storage.increment("attempts")
+        storage.user_increment(principal,p["model"],"attempts")
         token = os.environ.get(p["key_env"], "")
         headers = {}
         if target == "anthropic":
@@ -229,7 +240,7 @@ async def proxy(request, protocol):
                 finally:
                     await response.aclose()
                     await client.aclose()
-                    accounting.record(meter.usage,p)
+                    accounting.record(meter.usage,p,principal)
             storage.increment("accepted")
             return StreamingResponse(chunks(), media_type="text/event-stream")
         try:
@@ -239,7 +250,7 @@ async def proxy(request, protocol):
             except ValueError:
                 raise HTTPException(502,"Invalid upstream JSON")
             usage = result.get("usage", {}) if isinstance(result, dict) else {}
-            accounting.record(usage,p)
+            accounting.record(usage,p,principal)
             storage.increment("accepted")
             try:
                 return translation.response(result,target,protocol)
