@@ -13,3 +13,5 @@ Cross-protocol translation is opt-in. Set allow_translation to true on a provide
 Set GATEWAY_ROUTING to ordered, latency or cost. Cost uses a manually configured numeric cost_rank (lower is preferred), not actual billing. Latency uses observed response-header latency. Three consecutive transient failures open a process-local circuit for 30 seconds. Provider status is available at /admin/providers with gateway authentication.
 
 Optional provider fields input_usd_per_million and output_usd_per_million configure estimated USD cost. Streaming usage is counted only if the upstream sends usage events; cached tokens, tool fees and other billing adjustments are not included. The dashboard displays estimates and observed provider status.
+
+Administrators can edit provider configuration at /admin or through GET, PUT and DELETE /admin/config/providers. PUT replaces the full list and persists it in SQLite; DELETE restores environment defaults. Credentials remain environment variables. Only trusted administrators should have access: provider configuration can direct requests and credentials to arbitrary reachable upstreams.
