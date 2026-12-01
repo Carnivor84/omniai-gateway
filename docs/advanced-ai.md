@@ -1,0 +1,5 @@
+# Advanced AI (RC10)
+
+Declare provider capabilities explicitly: chat, embeddings, images, rerank, audio_transcription, audio_speech, vision, pdf, audio_input, video_input, reasoning, structured_output. Native requests preserve provider-specific fields. Cross-protocol strict JSON schema requests map OpenAI response_format to Anthropic output_config and back; upstream model support is required. JSON object mode is not translated. Reasoning options are native-only because effort and thinking budgets are not equivalent. Signed thinking blocks are not converted. Audio/video chat inputs are native-only; no automatic transcoding or extraction. Inline PDF translation requires provider support. Context estimation is approximate, not a tokenizer. Discovery is admin-only and read-only.
+
+Specialized APIs require explicit capabilities. Budget-limited keys cannot access specialized endpoints until modality-specific pricing is implemented. Local OpenAI-compatible servers (Ollama, llama.cpp, vLLM, LM Studio) can be configured with their /v1 base URL and exact model identifier. No separate adapter is required for supported native endpoints. All integrations remain untested.
