@@ -13,9 +13,13 @@ import translation
 import time
 import httpx
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.3")
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.4")
+ui_dir = Path(__file__).with_name("frontend") / "dist"
+if ui_dir.is_dir():
+    app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
 
 
 def authorize(request, admin=True):
