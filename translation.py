@@ -4,11 +4,13 @@ import advanced_translation as adv
 def convert(body, source, target):
     if source == target:
         return body
+    body = translate_options(body,source,target)
     if not body.get("stream") and ("tools" in body or any(isinstance(m,dict) and (m.get("tool_calls") or m.get("role")=="tool" or isinstance(m.get("content"),list) and any(isinstance(b,dict) and b.get("type")!="text" for b in m["content"])) for m in body.get("messages",[]))):
         return advanced(body,source,target)
     allowed={"model","messages","max_tokens","temperature","top_p","stream","stop","stop_sequences"}
     if source=="anthropic":
         allowed.add("system")
+    allowed.update({"output_config"} if target=="anthropic" else {"response_format"})
     if body.get("stream") or set(body)-allowed:
         raise ValueError("Unsupported cross-protocol fields")
     messages=body.get("messages")
@@ -76,6 +78,7 @@ def response(data, source, target):
 
 def advanced(body,source,target):
     allowed={"model","messages","max_tokens","temperature","top_p","stream","tools","system"}
+    allowed.update({"output_config"} if target=="anthropic" else {"response_format"})
     if set(body)-allowed or body.get("stream"):
         raise ValueError("Unsupported advanced fields")
     messages=list(body["messages"])
@@ -96,4 +99,21 @@ def advanced(body,source,target):
             out["messages"].insert(0,{"role":"system","content":body["system"]})
     if "tools" in body:
         out["tools"]=adv.tools_convert(body["tools"],target)
+    return out
+
+def translate_options(body,source,target):
+    out=dict(body)
+    if source=="openai" and target=="anthropic" and "response_format" in out:
+        fmt=out.pop("response_format")
+        if fmt.get("type")!="json_schema":
+            raise ValueError("Only strict JSON schema conversion supported")
+        schema=fmt["json_schema"]
+        if schema.get("strict") is not True or not isinstance(schema.get("schema"),dict):
+            raise ValueError("Strict schema required")
+        out["output_config"]={"format":{"type":"json_schema","schema":schema["schema"]}}
+    elif source=="anthropic" and target=="openai" and "output_config" in out:
+        cfg=out.pop("output_config")
+        if set(cfg)!={"format"} or cfg["format"].get("type")!="json_schema":
+            raise ValueError("Unsupported output configuration")
+        out["response_format"]={"type":"json_schema","json_schema":{"name":"gateway_output","strict":True,"schema":cfg["format"]["schema"]}}
     return out
