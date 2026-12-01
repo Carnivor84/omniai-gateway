@@ -1,0 +1,40 @@
+import json
+from decimal import Decimal, InvalidOperation
+import storage
+
+def record(usage, provider):
+    if not isinstance(usage,dict):
+        return
+    for name in ("prompt_tokens","completion_tokens","input_tokens","output_tokens"):
+        n=usage.get(name)
+        if type(n) is int and n>=0:
+            storage.increment(name,n)
+    for field, names in (("input_usd_per_million",("input_tokens","prompt_tokens")),("output_usd_per_million",("output_tokens","completion_tokens"))):
+        n=next((usage[k] for k in names if type(usage.get(k)) is int and usage[k]>=0),0)
+        try:
+            price=Decimal(str(provider.get(field,0)))
+            if price.is_finite() and 0<=price<=100000:
+                storage.increment("estimated_cost_usd_nanos",int(price*n*1000))
+        except (InvalidOperation,ValueError,OverflowError):
+            pass
+
+class SSEUsage:
+    def __init__(self):
+        self.buffer=b""
+        self.usage={}
+    def feed(self,chunk):
+        self.buffer+=chunk
+        while b"\n" in self.buffer:
+            line,self.buffer=self.buffer.split(b"\n",1)
+            if not line.startswith(b"data:"):
+                continue
+            try:
+                event=json.loads(line[5:])
+                if isinstance(event,dict):
+                    for obj in (event,event.get("message",{})):
+                        if isinstance(obj,dict) and isinstance(obj.get("usage"),dict):
+                            self.usage.update({k:v for k,v in obj["usage"].items() if v is not None})
+            except (ValueError,UnicodeError):
+                pass
+        if len(self.buffer)>1048576:
+            self.buffer=b""
