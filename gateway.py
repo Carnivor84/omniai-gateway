@@ -4,6 +4,8 @@ from pathlib import Path
 import json
 import secrets
 import hashlib
+import math
+from urllib.parse import urlsplit
 import storage
 import routing
 import accounting
@@ -13,7 +15,7 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.8.0-dev")
+app = FastAPI(title="OmniAI Gateway", version="0.9.0-dev")
 
 
 def authorize(request, admin=True):
@@ -36,6 +38,16 @@ def configured(include_disabled=False):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
+            url = urlsplit(p["base_url"])
+            if url.scheme not in ("http","https") or not url.hostname or url.username or url.password or url.query or url.fragment:
+                raise ValueError()
+            if p.get("protocol","openai") not in ("openai","anthropic"):
+                raise ValueError()
+            if "alias" in p and (not isinstance(p["alias"],str) or not p["alias"]):
+                raise ValueError()
+            for field in ("cost_rank","input_usd_per_million","output_usd_per_million"):
+                if field in p and (type(p[field]) not in (int,float) or not math.isfinite(p[field]) or p[field]<0):
+                    raise ValueError()
         disabled = storage.disabled_providers()
         return [p for p in providers if include_disabled or provider_id(p) not in disabled]
     except (ValueError, TypeError):
@@ -47,7 +59,10 @@ def provider_id(p):
 @app.put("/admin/providers/{pid}/enabled")
 async def enable_provider(pid: str, request: Request):
     authorize(request)
-    body = await request.json()
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400,"Invalid JSON")
     if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
         raise HTTPException(400, "Expected boolean enabled")
     if pid not in {provider_id(p) for p in configured(True)}:
@@ -108,9 +123,11 @@ async def proxy(request, protocol):
         raise HTTPException(400, "Invalid JSON")
     if not isinstance(body, dict):
         raise HTTPException(400, "Expected JSON object")
-    if body.get("stream") not in (None, False, True):
+    if "stream" in body and type(body["stream"]) is not bool:
         raise HTTPException(400, "Invalid stream flag")
     model = body.get("model", "auto")
+    if not isinstance(model,str) or not model:
+        raise HTTPException(400,"Invalid model")
     candidates = [p for p in configured() if (p.get("protocol","openai")==protocol or (p.get("allow_translation") is True and not body.get("stream"))) and model in ("auto",p["model"],p.get("alias"))]
     if not storage.admit(principal):
         raise HTTPException(429, "Gateway request quota exceeded")
@@ -169,7 +186,10 @@ async def proxy(request, protocol):
             return StreamingResponse(chunks(), media_type="text/event-stream")
         try:
             await response.aread()
-            result = response.json()
+            try:
+                result = response.json()
+            except ValueError:
+                raise HTTPException(502,"Invalid upstream JSON")
             usage = result.get("usage", {}) if isinstance(result, dict) else {}
             accounting.record(usage,p)
             storage.increment("accepted")
