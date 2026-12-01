@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (1.0.0-rc.6).
+Experimental self-hosted AI gateway (1.0.0-rc.7).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -42,3 +42,5 @@ See [release checklist](docs/release-checklist.md). This is not a stable release
 Install requirements-dev.txt and run python -m pytest -q.
 
 Apache-2.0.
+
+Experimental cross-protocol SSE conversion supports text and incremental function arguments when allow_translation=true. Native streaming is unchanged. See docs/protocols.md for limitations.
