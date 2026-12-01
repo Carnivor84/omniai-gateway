@@ -7,4 +7,5 @@ RUN mkdir /data && chown gateway:gateway /data
 ENV GATEWAY_DB=/data/gateway.sqlite3
 USER gateway
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3)"
 CMD ["uvicorn", "gateway:app", "--host", "0.0.0.0", "--port", "8080"]
