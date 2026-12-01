@@ -98,3 +98,24 @@ def user_usage(principal=None):
         sql="SELECT principal,day,model,metric,value FROM user_usage"
         rows=db.execute(sql+" WHERE principal=? ORDER BY day DESC",(principal,)) if principal is not None else db.execute(sql+" ORDER BY day DESC")
         return [dict(zip(("principal","day","model","metric","value"),row)) for row in rows]
+
+
+def usage_page(principal=None,limit=100,offset=0):
+    with database() as db:
+        sql="SELECT principal,day,model,metric,value FROM user_usage"
+        args=[]
+        if principal is not None:
+            sql+=" WHERE principal=?"
+            args.append(principal)
+        rows=db.execute(sql+" ORDER BY day DESC,principal,model,metric LIMIT ? OFFSET ?",(*args,limit,offset))
+        return [dict(zip(("principal","day","model","metric","value"),row)) for row in rows]
+
+def purge_usage(days):
+    from datetime import date,timedelta,timezone,datetime
+    cutoff=(datetime.now(timezone.utc).date()-timedelta(days=days)).isoformat()
+    with database() as db:
+        return db.execute("DELETE FROM user_usage WHERE day<?",(cutoff,)).rowcount
+
+def daily_cost(principal):
+    with database() as db:
+        return db.execute("SELECT COALESCE(SUM(value),0) FROM user_usage WHERE principal=? AND day=? AND metric='estimated_cost_usd_nanos'",(principal,time.strftime("%Y-%m-%d",time.gmtime()))).fetchone()[0]
