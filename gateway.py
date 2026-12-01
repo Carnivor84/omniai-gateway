@@ -84,13 +84,15 @@ def configured(include_disabled=False, override=None):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window","image_usd_per_unit","speech_usd_per_character","transcription_usd_per_request","rerank_usd_per_request"}:
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window","image_usd_per_unit","speech_usd_per_character","transcription_usd_per_request","rerank_usd_per_request","tokenizer"}:
                 raise ValueError()
             if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
                 raise ValueError()
             if "capabilities" in p and (not isinstance(p["capabilities"],list) or any(x not in ("chat","embeddings","images","rerank","audio_transcription","audio_speech","vision","reasoning","structured_output","pdf","audio_input","video_input") for x in p["capabilities"])):
                 raise ValueError()
             if "context_window" in p and (type(p["context_window"]) is not int or p["context_window"]<=0):
+                raise ValueError()
+            if "tokenizer" in p and p["tokenizer"] not in ("cl100k_base","o200k_base","p50k_base","r50k_base"):
                 raise ValueError()
             url = urlsplit(p["base_url"])
             if url.scheme not in ("http","https") or not url.hostname or url.username or url.password or url.query or url.fragment:
