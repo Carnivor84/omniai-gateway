@@ -54,7 +54,7 @@ async def lifespan(app):
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.8",lifespan=lifespan)
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.9",lifespan=lifespan)
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
@@ -210,6 +210,7 @@ async def key_policy(key_id:str,request:Request):
     except (ValueError,TypeError):
         raise HTTPException(400,"Invalid policy")
     storage.set_setting("policy:"+key_id,json.dumps(p))
+    storage.audit("admin","policy_update",key_id)
     return p
 
 @app.get("/admin/usage/page")
@@ -233,6 +234,22 @@ async def retention(request:Request,days:int=90):
     if not 1<=days<=3650:
         raise HTTPException(400,"Invalid retention")
     return {"deleted":storage.purge_usage(days)}
+
+@app.get("/admin/audit")
+async def audit_events(request:Request,limit:int=100):
+    authorize(request)
+    return storage.audit_page(max(1,min(limit,1000)))
+
+@app.get("/admin/metrics")
+async def metrics(request:Request):
+    authorize(request)
+    import re
+    from fastapi.responses import PlainTextResponse
+    lines=[]
+    for name,value in storage.snapshot().items():
+        if re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*",name):
+            lines.append("omniai_"+name+" "+str(value))
+    return PlainTextResponse("\n".join(lines)+"\n",media_type="text/plain; version=0.0.4")
 
 @app.get("/admin/stats")
 async def metrics(request: Request):
