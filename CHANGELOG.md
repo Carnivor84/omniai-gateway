@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.9
+- Optional PostgreSQL and Redis, scoped roles, audit, provider config import/export, Prometheus and provisioned Grafana dashboard, offline SQLite migration utility.
+
+
 ## 1.0.0-rc.7
 - Experimental bidirectional SSE text and function argument conversion.
 ## 1.0.0-rc.6
