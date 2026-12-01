@@ -10,6 +10,7 @@ def database():
         with db:
             db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS quota (period TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS api_keys (digest TEXT PRIMARY KEY)")
             yield db
     finally:
         db.close()
@@ -22,11 +23,13 @@ def snapshot():
     with database() as db:
         return dict(db.execute("SELECT name,value FROM counters"))
 
-def admit():
+def admit(principal="admin"):
     minute_limit = int(os.environ.get("GATEWAY_RPM","0"))
     day_limit = int(os.environ.get("GATEWAY_DAILY_REQUESTS","0"))
     now = int(time.time())
     periods = [("m:"+str(now//60),minute_limit),("d:"+str(now//86400),day_limit)]
+    if principal != "admin":
+        periods += [("u:"+principal+":"+str(now//60),int(os.getenv("GATEWAY_USER_RPM","0")))]
     with database() as db:
         db.execute("BEGIN IMMEDIATE")
         for period, limit in periods:
@@ -35,5 +38,23 @@ def admit():
                 return False
         for period, _ in periods:
             db.execute("INSERT INTO quota VALUES (?,1) ON CONFLICT(period) DO UPDATE SET value=value+1",(period,))
-        db.execute("DELETE FROM quota WHERE period NOT IN (?,?)",tuple(p[0] for p in periods))
+        db.execute("DELETE FROM quota WHERE period LIKE 'm:%' AND period != ?",("m:"+str(now//60),))
+        db.execute("DELETE FROM quota WHERE period LIKE 'd:%' AND period != ?",("d:"+str(now//86400),))
+        db.execute("DELETE FROM quota WHERE period LIKE 'u:%' AND period NOT LIKE ?",("%:"+str(now//60),))
         return True
+
+def add_key(digest):
+    with database() as db:
+        db.execute("INSERT INTO api_keys VALUES (?)",(digest,))
+
+def valid_key(digest):
+    with database() as db:
+        return db.execute("SELECT 1 FROM api_keys WHERE digest=?",(digest,)).fetchone() is not None
+
+def list_keys():
+    with database() as db:
+        return [{"id":row[0]} for row in db.execute("SELECT digest FROM api_keys")]
+
+def revoke_key(digest):
+    with database() as db:
+        db.execute("DELETE FROM api_keys WHERE digest=?",(digest,))
