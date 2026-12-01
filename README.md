@@ -1,50 +1,54 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (1.0.0-rc.9).
+Self-hosted, experimental multi-provider AI API gateway. **Release candidate — not yet production-ready.**
 
-## Features
-- OpenAI-compatible chat and model listing.
-- Native Anthropic Messages proxy to Anthropic-compatible upstreams.
-- Streaming passthrough and ordered fallback before streaming begins.
-- Model aliases and automatic selection within each protocol.
-- API-key authentication and persistent SQLite request counters and global request quotas.
-- React/TypeScript dashboard at /ui/ (Docker build); classic dashboard at /admin.
+## What works
 
-- Ordered, observed header-latency or configured cost-rank routing; process-local circuit breaker.
-- Authenticated provider status at /admin/providers.
-
-- Streaming usage accounting when upstream reports usage; estimated USD cost from configured token prices.
-
-- Revocable client keys, hashed at rest, with per-key minute limits and admin-only management.
-
-- Persistent enable/disable controls for preconfigured providers, available in the dashboard.
-
-- Opt-in cross-protocol conversion for plain-text non-streaming requests.
-
-- Local inference and external LiteLLM proxy configuration: [guide](docs/local-providers.md).
-
-- Administrator-managed persistent provider configuration with environment-default reset.
-
-- Native Responses API passthrough for explicitly enabled upstreams; private-only routing and per-key daily quotas.
-
-- Per-key daily usage by model and expanded text-block and stop-sequence conversion.
+- OpenAI-compatible `/v1/chat/completions`, `/v1/models`, and native Responses passthrough for enabled upstreams.
+- Anthropic Messages `/v1/messages` routing and opt-in OpenAI/Anthropic cross-protocol translation, including experimental SSE conversion.
+- Gemini API adapter with text and inline media conversion, text responses and SSE output.
+- Google Vertex AI Gemini endpoint routing (`protocol: vertex`) using a supplied OAuth bearer token. Token acquisition and automatic refresh are **not** included.
+- API keys, model aliases, routing/fallback, per-provider timeouts, request quotas, usage accounting and estimated budgets.
+- SQLite by default; optional PostgreSQL and Redis integrations; admin endpoints and dashboard.
 
 ## Quickstart
-Copy .env.example to .env, configure a strong gateway key and authorized provider credentials, then run `docker compose up --build`. See [configuration](docs/quickstart.md).
 
-## Limitations
-No cross-protocol streaming; limited non-streaming function and image translation, exact billing reconciliation, or full Claude Code compatibility verification. Fallback may transmit requests to multiple providers and incur duplicate charges. No fallback after streaming begins. Use trusted providers only. Not production-ready.
+1. Copy `.env.example` to `.env`, set a strong `GATEWAY_API_KEY` and your provider credentials.
+2. Start with `docker compose up --build -d`.
+3. Check `http://127.0.0.1:8080/health`; configure providers via the authenticated admin API.
+4. See [quickstart](docs/quickstart.md), [native providers](docs/native-providers.md), [protocols](docs/protocols.md), and [local providers](docs/local-providers.md).
 
-## Release candidate
-See [release checklist](docs/release-checklist.md). This is not a stable release.
+Docker Compose binds to localhost by default; do not expose the admin interface publicly without an appropriate authentication, TLS, and network security setup.
 
-## Development
-Install requirements-dev.txt and run python -m pytest -q.
+## Provider configuration example
 
-Apache-2.0.
+```json
+[
+  {
+    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+    "model": "gemini-2.5-flash",
+    "key_env": "GEMINI_API_KEY",
+    "protocol": "gemini",
+    "allow_translation": true
+  }
+]
+```
 
-Experimental cross-protocol SSE conversion supports text and incremental function arguments when allow_translation=true. Native streaming is unchanged. See docs/protocols.md for limitations.
+Set `GEMINI_API_KEY` in `.env`. For Vertex AI, use `protocol: "vertex"`, a full Google Cloud publisher endpoint base URL ending in `/publishers/google`, and `key_env` pointing to an environment variable containing a valid Google OAuth access token. The token expires and must currently be refreshed externally.
 
-RC8 adds per-key model policies, estimated daily budget gates, CSV export, manual retention, paginated accounting, round-robin routing and per-provider timeouts. Budget checks are not hard spending caps; concurrent and in-flight requests may exceed them.
+## Important limitations
 
-Experimental PostgreSQL backend via GATEWAY_DATABASE_URL; SQLite remains default. Admin metrics and audit endpoints are available. See docs/enterprise.md.
+- **AWS Bedrock is not connected to the main request router.** Adapter conversion helpers exist, but no operational SigV4-authenticated Bedrock path is available yet.
+- No verified end-to-end deployment against a real Vertex AI project or Bedrock account.
+- Some tool calling, audio/video/PDF translation, streaming combinations and response formats are unsupported; check [protocols](docs/protocols.md).
+- Budgets are estimates, **not** hard caps; concurrent requests can exceed them. Fallback may incur multiple upstream charges. No fallback after streaming starts.
+- Claude Code compatibility is not fully verified. Test your intended client and provider before relying on it.
+- No production security or reliability guarantee.
+
+## Development and release checks
+
+Install `requirements-dev.txt` and run `python -m pytest -q`. GitHub Actions runs the test suite. See [release checklist](docs/release-checklist.md). Passing unit tests does not verify live provider integrations.
+
+## License
+
+[Apache License 2.0](LICENSE).
