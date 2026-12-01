@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (0.6.0-dev).
+Experimental self-hosted AI gateway (0.7.0-dev).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -16,6 +16,8 @@ Experimental self-hosted AI gateway (0.6.0-dev).
 - Streaming usage accounting when upstream reports usage; estimated USD cost from configured token prices.
 
 - Revocable client keys, hashed at rest, with per-key minute limits and admin-only management.
+
+- Persistent enable/disable controls for preconfigured providers, available in the dashboard.
 
 ## Quickstart
 Copy .env.example to .env, configure a strong gateway key and authorized provider credentials, then run `docker compose up --build`. See [configuration](docs/quickstart.md).
