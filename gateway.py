@@ -10,13 +10,14 @@ import storage
 import routing
 import accounting
 import translation
+import stream_translation
 import time
 import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.6")
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.7")
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
@@ -178,7 +179,7 @@ async def proxy(request, protocol):
     model = body.get("model", "auto")
     if not isinstance(model,str) or not model:
         raise HTTPException(400,"Invalid model")
-    candidates = [p for p in configured() if (p.get("protocol","openai")==protocol or (p.get("allow_translation") is True and not body.get("stream"))) and model in ("auto",p["model"],p.get("alias"))]
+    candidates = [p for p in configured() if (p.get("protocol","openai")==protocol or (p.get("allow_translation") is True)) and model in ("auto",p["model"],p.get("alias"))]
     privacy=request.headers.get("x-gateway-privacy","standard")
     if privacy not in ("standard","private"):
         raise HTTPException(400,"Invalid privacy policy")
@@ -193,7 +194,13 @@ async def proxy(request, protocol):
     for p in routing.order(candidates):
         target = "responses" if protocol=="responses" else p.get("protocol","openai")
         try:
-            payload = translation.convert(body,protocol,target)
+            if body.get("stream") and protocol!=target:
+                payload=translation.convert({**body,"stream":False},protocol,target)
+                payload["stream"]=True
+                if target=="openai":
+                    payload["stream_options"]={"include_usage":True}
+            else:
+                payload = translation.convert(body,protocol,target)
         except (ValueError,TypeError,KeyError,AttributeError):
             continue
         started = time.monotonic()
@@ -234,8 +241,11 @@ async def proxy(request, protocol):
             async def chunks():
                 meter = accounting.SSEUsage()
                 try:
-                    async for chunk in response.aiter_bytes():
-                        meter.feed(chunk)
+                    async def metered():
+                        async for chunk in response.aiter_bytes():
+                            meter.feed(chunk)
+                            yield chunk
+                    async for chunk in stream_translation.convert(metered(),target,protocol,p["model"]):
                         yield chunk
                 finally:
                     await response.aclose()
