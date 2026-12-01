@@ -12,7 +12,7 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.6.0-dev")
+app = FastAPI(title="OmniAI Gateway", version="0.7.0-dev")
 
 
 def authorize(request, admin=True):
@@ -27,7 +27,7 @@ def authorize(request, admin=True):
             return digest
     raise HTTPException(401, "Invalid gateway credentials")
 
-def configured():
+def configured(include_disabled=False):
     try:
         providers = json.loads(os.environ.get("GATEWAY_PROVIDERS", "[]"))
         if not isinstance(providers, list):
@@ -35,9 +35,24 @@ def configured():
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-        return providers
+        disabled = storage.disabled_providers()
+        return [p for p in providers if include_disabled or provider_id(p) not in disabled]
     except (ValueError, TypeError):
         raise HTTPException(503, "Invalid provider configuration")
+
+def provider_id(p):
+    return hashlib.sha256(json.dumps(routing.identity(p)).encode()).hexdigest()
+
+@app.put("/admin/providers/{pid}/enabled")
+async def enable_provider(pid: str, request: Request):
+    authorize(request)
+    body = await request.json()
+    if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
+        raise HTTPException(400, "Expected boolean enabled")
+    if pid not in {provider_id(p) for p in configured(True)}:
+        raise HTTPException(404, "Unknown provider")
+    storage.set_provider_enabled(pid, body["enabled"])
+    return {"enabled":body["enabled"]}
 
 @app.get("/health")
 async def health():
@@ -76,7 +91,9 @@ async def metrics(request: Request):
 @app.get("/admin/providers")
 async def provider_status(request: Request):
     authorize(request)
-    return routing.report(configured())
+    providers = configured(True)
+    disabled = storage.disabled_providers()
+    return [{**row, 'id':provider_id(p), 'enabled':provider_id(p) not in disabled} for p,row in zip(providers,routing.report(providers))]
 
 @app.get("/admin", response_class=HTMLResponse)
 async def dashboard():
