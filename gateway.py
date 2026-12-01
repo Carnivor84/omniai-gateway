@@ -2,13 +2,13 @@
 import os
 import json
 import secrets
-from collections import Counter
+import storage
 import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.2.0-dev")
-stats = Counter()
+app = FastAPI(title="OmniAI Gateway", version="0.3.0-dev")
+
 
 def authorize(request):
     key = os.environ.get("GATEWAY_API_KEY", "")
@@ -41,7 +41,7 @@ async def models(request: Request):
 @app.get("/admin/stats")
 async def metrics(request: Request):
     authorize(request)
-    return dict(stats)
+    return storage.snapshot()
 
 @app.get("/admin", response_class=HTMLResponse)
 async def dashboard():
@@ -62,9 +62,11 @@ async def proxy(request, protocol):
         raise HTTPException(400, "Invalid stream flag")
     model = body.get("model", "auto")
     candidates = [p for p in configured() if p.get("protocol","openai")==protocol and model in ("auto",p["model"],p.get("alias"))]
-    stats["requests"] += 1
+    if not storage.admit():
+        raise HTTPException(429, "Gateway request quota exceeded")
+    storage.increment("requests")
     for p in candidates:
-        stats["attempts"] += 1
+        storage.increment("attempts")
         token = os.environ.get(p["key_env"], "")
         headers = {}
         if protocol == "anthropic":
@@ -80,12 +82,12 @@ async def proxy(request, protocol):
             response = await client.send(upstream, stream=True)
         except httpx.RequestError:
             await client.aclose()
-            stats["fallbacks"] += 1
+            storage.increment("fallbacks")
             continue
         if response.status_code in (408,429,500,502,503,504):
             await response.aclose()
             await client.aclose()
-            stats["fallbacks"] += 1
+            storage.increment("fallbacks")
             continue
         if not response.is_success:
             await response.aclose()
@@ -99,17 +101,22 @@ async def proxy(request, protocol):
                 finally:
                     await response.aclose()
                     await client.aclose()
-            stats["accepted"] += 1
+            storage.increment("accepted")
             return StreamingResponse(chunks(), media_type="text/event-stream")
         try:
             await response.aread()
             result = response.json()
-            stats["accepted"] += 1
+            usage = result.get("usage", {}) if isinstance(result, dict) else {}
+            for name in ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens"):
+                value = usage.get(name, 0) if isinstance(usage, dict) else 0
+                if isinstance(value, int) and value >= 0:
+                    storage.increment(name, value)
+            storage.increment("accepted")
             return result
         finally:
             await response.aclose()
             await client.aclose()
-    stats["unavailable"] += 1
+    storage.increment("unavailable")
     raise HTTPException(503, "No configured provider available")
 
 @app.post("/v1/chat/completions")
