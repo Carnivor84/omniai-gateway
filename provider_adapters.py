@@ -31,6 +31,8 @@ def gemini_request(body):
                 parts.append(media(mime,a["data"]))
             elif p["type"] in ("video_url","image_url","audio_url"):
                 url=p[p["type"]]["url"]
+                if not isinstance(url,str) or not url.startswith("data:") or "," not in url:
+                    raise ValueError("Only inline media supported")
                 head,data=url.split(",",1)
                 if not head.startswith("data:") or not head.endswith(";base64"):
                     raise ValueError("Only inline media supported")
