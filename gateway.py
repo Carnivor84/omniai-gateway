@@ -7,12 +7,13 @@ import hashlib
 import storage
 import routing
 import accounting
+import translation
 import time
 import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.7.0-dev")
+app = FastAPI(title="OmniAI Gateway", version="0.8.0-dev")
 
 
 def authorize(request, admin=True):
@@ -110,16 +111,21 @@ async def proxy(request, protocol):
     if body.get("stream") not in (None, False, True):
         raise HTTPException(400, "Invalid stream flag")
     model = body.get("model", "auto")
-    candidates = [p for p in configured() if p.get("protocol","openai")==protocol and model in ("auto",p["model"],p.get("alias"))]
+    candidates = [p for p in configured() if (p.get("protocol","openai")==protocol or (p.get("allow_translation") is True and not body.get("stream"))) and model in ("auto",p["model"],p.get("alias"))]
     if not storage.admit(principal):
         raise HTTPException(429, "Gateway request quota exceeded")
     storage.increment("requests")
     for p in routing.order(candidates):
+        target = p.get("protocol","openai")
+        try:
+            payload = translation.convert(body,protocol,target)
+        except ValueError:
+            continue
         started = time.monotonic()
         storage.increment("attempts")
         token = os.environ.get(p["key_env"], "")
         headers = {}
-        if protocol == "anthropic":
+        if target == "anthropic":
             headers["anthropic-version"] = request.headers.get("anthropic-version","2023-06-01")
             if token:
                 headers["x-api-key"] = token
@@ -127,10 +133,10 @@ async def proxy(request, protocol):
                 headers["anthropic-beta"] = request.headers["anthropic-beta"]
         elif token:
             headers["Authorization"] = "Bearer " + token
-        suffix = "/messages" if protocol == "anthropic" else "/chat/completions"
+        suffix = "/messages" if target == "anthropic" else "/chat/completions"
         client = httpx.AsyncClient(timeout=60, follow_redirects=False)
         try:
-            upstream = client.build_request("POST", p["base_url"].rstrip("/") + suffix, json={**body,"model":p["model"]}, headers=headers)
+            upstream = client.build_request("POST", p["base_url"].rstrip("/") + suffix, json={**payload,"model":p["model"]}, headers=headers)
             response = await client.send(upstream, stream=True)
         except httpx.RequestError:
             await client.aclose()
@@ -167,7 +173,10 @@ async def proxy(request, protocol):
             usage = result.get("usage", {}) if isinstance(result, dict) else {}
             accounting.record(usage,p)
             storage.increment("accepted")
-            return result
+            try:
+                return translation.response(result,target,protocol)
+            except (ValueError, KeyError, TypeError):
+                raise HTTPException(502,"Unsupported upstream response")
         finally:
             await response.aclose()
             await client.aclose()
