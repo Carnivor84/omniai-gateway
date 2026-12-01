@@ -8,6 +8,7 @@ class State:
     open_until: float = 0
     latency: float = 0
     successes: int = 0
+    probe_status: int | None = None
 
 states = {}
 rotation = 0
@@ -46,4 +47,4 @@ def order(providers):
     return available
 
 def report(providers):
-    return [{"model":p["model"],"protocol":p.get("protocol","openai"),"failures":state(p).failures,"circuit_open":state(p).open_until>time.monotonic(),"header_latency_ms":round(state(p).latency*1000),"successes":state(p).successes} for p in providers]
+    return [{"model":p["model"],"protocol":p.get("protocol","openai"),"failures":state(p).failures,"circuit_open":state(p).open_until>time.monotonic(),"header_latency_ms":round(state(p).latency*1000),"probe_status":state(p).probe_status,"successes":state(p).successes} for p in providers]
