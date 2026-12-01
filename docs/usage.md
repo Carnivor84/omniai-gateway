@@ -1,0 +1,3 @@
+# Usage accounting
+
+GET /v1/usage returns only the authenticated key's usage. GET /admin/usage returns all principals and requires the master key. Rows contain principal (hashed key or admin), UTC day, model, metric and value. Requests use the requested alias; attempts and reported tokens use upstream model names. Costs are estimated USD nanodollars, not invoices. Missing upstream usage is not estimated. Existing global counters are not retroactively attributed. Revoking a key does not delete historical accounting. No prompt text is stored by this accounting module. Retention and pagination are not yet implemented.
