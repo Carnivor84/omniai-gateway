@@ -100,9 +100,9 @@ def configured(include_disabled=False, override=None):
             url = urlsplit(p["base_url"])
             if url.scheme not in ("http","https") or not url.hostname or url.username or url.password or url.query or url.fragment:
                 raise ValueError()
-            if p.get("protocol","openai") not in ("openai","anthropic","gemini"):
+            if p.get("protocol","openai") not in ("openai","anthropic","gemini","vertex"):
                 raise ValueError()
-            if p.get("protocol")=="gemini" and (url.scheme!="https" or not p.get("allow_translation")):
+            if p.get("protocol") in ("gemini","vertex") and (url.scheme!="https" or not p.get("allow_translation")):
                 raise ValueError()
             if "azure_api_version" in p and (p.get("protocol","openai")!="openai" or url.scheme!="https" or not isinstance(p["azure_api_version"],str) or not __import__("re").fullmatch(r"\d{4}-\d{2}-\d{2}(?:-preview)?",p["azure_api_version"])):
                 raise ValueError()
@@ -362,7 +362,7 @@ async def proxy(request, protocol):
     for p in [p for p in routing.order(candidates) for _ in range(1+p.get("retries",0))]:
         target = "responses" if protocol=="responses" else p.get("protocol","openai")
         try:
-            if target=="gemini":
+            if target in ("gemini","vertex"):
                 if protocol!="openai":
                     continue
                 payload=provider_adapters.gemini_request(body)
@@ -408,7 +408,7 @@ async def proxy(request, protocol):
                 headers["x-goog-api-key"]=token
         elif token:
             headers["Authorization"] = "Bearer " + token
-        suffix = ("/models/"+quote(p["model"],safe="")+(":streamGenerateContent?alt=sse" if body.get("stream") else ":generateContent")) if target=="gemini" else {"anthropic":"/messages","openai":"/chat/completions","responses":"/responses"}[target]
+        suffix = ("/models/"+quote(p["model"],safe="")+(":streamGenerateContent?alt=sse" if body.get("stream") else ":generateContent")) if target in ("gemini","vertex") else {"anthropic":"/messages","openai":"/chat/completions","responses":"/responses"}[target]
         upstream_url=p["base_url"].rstrip("/") + suffix
         if p.get("azure_api_version"):
             if target!="openai":
@@ -419,7 +419,7 @@ async def proxy(request, protocol):
             upstream_url=p["base_url"].rstrip("/")+"/openai/deployments/"+quote(p["model"],safe="")+suffix+"?api-version="+p["azure_api_version"]
         client = httpx.AsyncClient(timeout=p.get("timeout_seconds",60), follow_redirects=False)
         try:
-            upstream = client.build_request("POST", upstream_url, json=payload if target=="gemini" else {**payload,"model":p["model"]}, headers=headers)
+            upstream = client.build_request("POST", upstream_url, json=payload if target in ("gemini","vertex") else {**payload,"model":p["model"]}, headers=headers)
             response = await client.send(upstream, stream=True)
         except httpx.RequestError:
             await client.aclose()
@@ -446,7 +446,7 @@ async def proxy(request, protocol):
                         async for chunk in response.aiter_bytes():
                             meter.feed(chunk)
                             yield chunk
-                    if target=="gemini":
+                    if target in ("gemini","vertex"):
                         async for chunk in provider_adapters.gemini_stream(response,p["model"],meter.usage):
                             yield chunk
                     else:
@@ -464,7 +464,7 @@ async def proxy(request, protocol):
                 result = response.json()
             except ValueError:
                 raise HTTPException(502,"Invalid upstream JSON")
-            if target=="gemini":
+            if target in ("gemini","vertex"):
                 try:
                     result=provider_adapters.gemini_response(result,p["model"])
                 except (ValueError,KeyError,TypeError,AttributeError):
@@ -473,7 +473,7 @@ async def proxy(request, protocol):
             accounting.record(usage,p,principal)
             storage.increment("accepted")
             try:
-                converted=result if target=="gemini" else translation.response(result,target,protocol)
+                converted=result if target in ("gemini","vertex") else translation.response(result,target,protocol)
                 if cache_key and isinstance(converted,dict) and len(json.dumps(converted))<=262144:
                     if os.getenv("GATEWAY_REDIS_URL"):
                         await asyncio.to_thread(distributed.put,cache_key,converted,ttl)
