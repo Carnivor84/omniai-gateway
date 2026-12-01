@@ -31,6 +31,12 @@ def to_anthropic(messages):
                     else:
                         raise ValueError("Unsupported image URL")
                     blocks.append({"type":"image","source":source})
+                elif b["type"]=="file":
+                    f=b["file"]
+                    match=re.fullmatch(r"data:application/pdf;base64,([A-Za-z0-9+/=]+)",f.get("file_data",""))
+                    if not match:
+                        raise ValueError("Only inline PDF supported")
+                    blocks.append({"type":"document","source":{"type":"base64","media_type":"application/pdf","data":match[1]}})
                 else:
                     raise ValueError("Unsupported content")
         elif content is not None:
@@ -82,6 +88,11 @@ def to_openai(messages):
                 else:
                     raise ValueError("Unsupported image")
                 parts.append({"type":"image_url","image_url":{"url":url}})
+            elif kind=="document" and role=="user":
+                src=b["source"]
+                if src.get("type")!="base64" or src.get("media_type")!="application/pdf" or set(b)-{"type","source"}:
+                    raise ValueError("Unsupported document")
+                parts.append({"type":"file","file":{"filename":"document.pdf","file_data":"data:application/pdf;base64,"+src["data"]}})
             elif kind=="tool_use" and role=="assistant":
                 calls.append({"id":b["id"],"type":"function","function":{"name":b["name"],"arguments":json.dumps(b["input"])}})
             elif kind=="tool_result" and role=="user":
