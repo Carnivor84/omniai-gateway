@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Self-hosted, experimental multi-provider AI API gateway. **Release candidate — not yet production-ready.**
+Self-hosted, experimental multi-provider AI API gateway. **Version 1.0.0-rc.12 — experimental, not production-ready.**
 
 ## What works
 
@@ -36,7 +36,9 @@ Docker Compose binds to localhost by default; do not expose the admin interface 
 
 Set `GEMINI_API_KEY` in `.env`. For Vertex AI, use `protocol: "vertex"`, a full Google Cloud publisher endpoint base URL ending in `/publishers/google`, and `key_env` pointing to an environment variable containing a valid Google OAuth access token. The token expires and must currently be refreshed externally.
 
-For Bedrock, configure `protocol: "bedrock"`, `aws_region` (for example `eu-west-1`), `allow_translation: true`, the Bedrock model ID, an HTTPS regional Bedrock Runtime `base_url`, and a nonempty `key_env` field. Actual authentication uses the boto3 credential chain (environment variables, AWS profile, or IAM role), not a bearer API key. The configured base URL is validated but Bedrock requests are sent through boto3 using the configured region.\n\n## Important limitations
+For Bedrock, configure `protocol: "bedrock"`, `aws_region` (for example `eu-west-1`), `allow_translation: true`, the Bedrock model ID, an HTTPS regional Bedrock Runtime `base_url`, and a nonempty `key_env` field. Actual authentication uses the boto3 credential chain (environment variables, AWS profile, or IAM role), not a bearer API key. The configured base URL is validated but Bedrock requests are sent through boto3 using the configured region.
+
+## Important limitations
 
 - **AWS Bedrock Converse is wired to the OpenAI chat router** for non-streaming requests using boto3 and its AWS credential chain. Bedrock streaming, tool calling and live AWS account verification remain unsupported/unverified.
 - No verified end-to-end deployment against a real Vertex AI project or Bedrock account.
