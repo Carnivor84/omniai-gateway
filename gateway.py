@@ -1,5 +1,8 @@
 """Self-hosted protocol-preserving AI gateway."""
 import os
+import csv
+import io
+import logging
 from pathlib import Path
 import json
 import secrets
@@ -15,9 +18,9 @@ import time
 import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import StreamingResponse, HTMLResponse
+from fastapi.responses import StreamingResponse, HTMLResponse, Response
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.7")
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.8")
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
@@ -43,7 +46,7 @@ def configured(include_disabled=False, override=None):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses"}:
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds"}:
                 raise ValueError()
             if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
                 raise ValueError()
@@ -53,6 +56,8 @@ def configured(include_disabled=False, override=None):
             if p.get("protocol","openai") not in ("openai","anthropic"):
                 raise ValueError()
             if "alias" in p and (not isinstance(p["alias"],str) or not p["alias"]):
+                raise ValueError()
+            if "timeout_seconds" in p and (type(p["timeout_seconds"]) not in (int,float) or not 1<=p["timeout_seconds"]<=600):
                 raise ValueError()
             for field in ("cost_rank","input_usd_per_million","output_usd_per_million"):
                 if field in p and (type(p[field]) not in (int,float) or not math.isfinite(p[field]) or p[field]<0):
@@ -150,6 +155,46 @@ async def all_usage(request: Request):
 async def own_usage(request: Request):
     return storage.user_usage(authorize(request,admin=False))
 
+@app.put("/admin/keys/{key_id}/policy")
+async def key_policy(key_id:str,request:Request):
+    authorize(request)
+    if not storage.valid_key(key_id):
+        raise HTTPException(404,"Unknown key")
+    try:
+        p=await request.json()
+        if not isinstance(p,dict) or set(p)-{"models","daily_budget_usd"}:
+            raise ValueError()
+        if "models" in p and (not isinstance(p["models"],list) or not all(isinstance(m,str) for m in p["models"])):
+            raise ValueError()
+        if "daily_budget_usd" in p and (type(p["daily_budget_usd"]) not in (int,float) or not math.isfinite(p["daily_budget_usd"]) or p["daily_budget_usd"]<0):
+            raise ValueError()
+    except (ValueError,TypeError):
+        raise HTTPException(400,"Invalid policy")
+    storage.set_setting("policy:"+key_id,json.dumps(p))
+    return p
+
+@app.get("/admin/usage/page")
+async def usage_page(request:Request,limit:int=100,offset:int=0):
+    authorize(request)
+    return storage.usage_page(limit=max(1,min(limit,1000)),offset=max(0,offset))
+
+@app.get("/admin/usage.csv")
+async def usage_csv(request:Request):
+    authorize(request)
+    buf=io.StringIO()
+    writer=csv.DictWriter(buf,fieldnames=["principal","day","model","metric","value"])
+    writer.writeheader()
+    for row in storage.user_usage():
+        writer.writerow({k:("'"+v if isinstance(v,str) and v.startswith(("=","+","-","@","\t","\r")) else v) for k,v in row.items()})
+    return Response(buf.getvalue(),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=usage.csv"})
+
+@app.delete("/admin/usage")
+async def retention(request:Request,days:int=90):
+    authorize(request)
+    if not 1<=days<=3650:
+        raise HTTPException(400,"Invalid retention")
+    return {"deleted":storage.purge_usage(days)}
+
 @app.get("/admin/stats")
 async def metrics(request: Request):
     authorize(request)
@@ -187,8 +232,15 @@ async def proxy(request, protocol):
         candidates=[p for p in candidates if p.get("private") is True]
     if protocol=="responses":
         candidates=[p for p in configured() if p.get("protocol","openai")=="openai" and p.get("responses") is True and model in ("auto",p["model"],p.get("alias")) and (not (privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1") or p.get("private") is True)]
+    if principal!="admin":
+        policy=json.loads(storage.get_setting("policy:"+principal) or "{}")
+        if "models" in policy:
+            candidates=[p for p in candidates if p["model"] in policy["models"]]
+        if "daily_budget_usd" in policy and storage.daily_cost(principal)>=policy["daily_budget_usd"]*1e9:
+            raise HTTPException(429,"Daily estimated budget exhausted")
     if not storage.admit(principal):
         raise HTTPException(429, "Gateway request quota exceeded")
+    logging.getLogger("omniai").info(json.dumps({"event":"request_admitted","protocol":protocol}))
     storage.increment("requests")
     storage.user_increment(principal,model,"requests")
     for p in routing.order(candidates):
@@ -217,7 +269,7 @@ async def proxy(request, protocol):
         elif token:
             headers["Authorization"] = "Bearer " + token
         suffix = {"anthropic":"/messages","openai":"/chat/completions","responses":"/responses"}[target]
-        client = httpx.AsyncClient(timeout=60, follow_redirects=False)
+        client = httpx.AsyncClient(timeout=p.get("timeout_seconds",60), follow_redirects=False)
         try:
             upstream = client.build_request("POST", p["base_url"].rstrip("/") + suffix, json={**payload,"model":p["model"]}, headers=headers)
             response = await client.send(upstream, stream=True)
