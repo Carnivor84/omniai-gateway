@@ -60,16 +60,18 @@ if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
 
 
-def authorize(request, admin=True):
+def authorize(request, admin=True, scope=None):
     key = os.environ.get("GATEWAY_API_KEY", "")
     auth = request.headers.get("authorization", "")
     supplied = request.headers.get("x-api-key") or (auth[7:] if auth.startswith("Bearer ") else "")
     if key and secrets.compare_digest(supplied.encode(), key.encode()):
         return "admin"
-    if not admin and supplied:
+    if supplied:
         digest = hashlib.sha256(supplied.encode()).hexdigest()
         if storage.valid_key(digest):
-            return digest
+            role=storage.get_setting("role:"+digest) or "client"
+            if (not admin and role=="client") or (role=="observer" and scope=="read") or (role=="metrics" and scope=="metrics"):
+                return digest
     raise HTTPException(401, "Invalid gateway credentials")
 
 def configured(include_disabled=False, override=None):
@@ -123,6 +125,7 @@ async def write_provider_config(request: Request):
         raise HTTPException(400,"Invalid provider configuration")
     response_cache.clear()
     storage.set_setting("providers",raw)
+    storage.audit("admin","config_update")
     return {"saved":True}
 
 @app.delete("/admin/config/providers")
@@ -130,6 +133,7 @@ async def reset_provider_config(request: Request):
     authorize(request)
     response_cache.clear()
     storage.set_setting("providers",None)
+    storage.audit("admin","config_reset")
     return {"reset":True}
 
 @app.put("/admin/providers/{pid}/enabled")
@@ -144,6 +148,7 @@ async def enable_provider(pid: str, request: Request):
     if pid not in {provider_id(p) for p in configured(True)}:
         raise HTTPException(404, "Unknown provider")
     storage.set_provider_enabled(pid, body["enabled"])
+    storage.audit("admin","provider_toggle",pid)
     return {"enabled":body["enabled"]}
 
 @app.middleware("http")
@@ -172,6 +177,7 @@ async def create_key(request: Request):
     token = secrets.token_urlsafe(32)
     digest = hashlib.sha256(token.encode()).hexdigest()
     storage.add_key(digest)
+    storage.audit("admin","key_create",digest)
     return {"id":digest,"key":token}
 
 @app.get("/admin/keys")
@@ -183,6 +189,7 @@ async def list_keys(request: Request):
 async def revoke_key(key_id: str, request: Request):
     authorize(request)
     storage.revoke_key(key_id)
+    storage.audit("admin","key_revoke",key_id)
     return {"revoked":True}
 
 @app.get("/admin/usage")
@@ -235,6 +242,39 @@ async def retention(request:Request,days:int=90):
         raise HTTPException(400,"Invalid retention")
     return {"deleted":storage.purge_usage(days)}
 
+@app.put("/admin/keys/{key_id}/role")
+async def set_role(key_id:str,request:Request):
+    authorize(request)
+    if not storage.valid_key(key_id):
+        raise HTTPException(404,"Unknown key")
+    body=await request.json()
+    if not isinstance(body,dict) or body.get("role") not in ("client","observer","metrics"):
+        raise HTTPException(400,"Invalid role")
+    storage.set_setting("role:"+key_id,body["role"])
+    storage.audit("admin","role_update",key_id)
+    return {"role":body["role"]}
+
+@app.get("/admin/config/export")
+async def export_config(request:Request):
+    authorize(request)
+    return {"schema":1,"providers":configured(True)}
+
+@app.put("/admin/config/import")
+async def import_config(request:Request):
+    authorize(request)
+    try:
+        body=await request.json()
+        if not isinstance(body,dict) or body.get("schema")!=1 or set(body)!={"schema","providers"}:
+            raise ValueError()
+        raw=json.dumps(body["providers"],allow_nan=False)
+        configured(True,override=raw)
+    except (ValueError,TypeError,HTTPException):
+        raise HTTPException(400,"Invalid configuration")
+    storage.set_setting("providers",raw)
+    response_cache.clear()
+    storage.audit("admin","config_import")
+    return {"saved":True}
+
 @app.get("/admin/audit")
 async def audit_events(request:Request,limit:int=100):
     authorize(request)
@@ -242,7 +282,7 @@ async def audit_events(request:Request,limit:int=100):
 
 @app.get("/admin/metrics")
 async def metrics(request:Request):
-    authorize(request)
+    authorize(request,scope="metrics")
     import re
     from fastapi.responses import PlainTextResponse
     lines=[]
@@ -252,13 +292,13 @@ async def metrics(request:Request):
     return PlainTextResponse("\n".join(lines)+"\n",media_type="text/plain; version=0.0.4")
 
 @app.get("/admin/stats")
-async def metrics(request: Request):
-    authorize(request)
+async def stats(request: Request):
+    authorize(request,scope="read")
     return storage.snapshot()
 
 @app.get("/admin/providers")
 async def provider_status(request: Request):
-    authorize(request)
+    authorize(request,scope="read")
     providers = configured(True)
     disabled = storage.disabled_providers()
     return [{**row, 'id':provider_id(p), 'enabled':provider_id(p) not in disabled} for p,row in zip(providers,routing.report(providers))]
