@@ -1,6 +1,6 @@
 # OmniAI Gateway
 
-Experimental self-hosted AI gateway (1.0.0-rc.8).
+Experimental self-hosted AI gateway (1.0.0-rc.9).
 
 ## Features
 - OpenAI-compatible chat and model listing.
@@ -46,3 +46,5 @@ Apache-2.0.
 Experimental cross-protocol SSE conversion supports text and incremental function arguments when allow_translation=true. Native streaming is unchanged. See docs/protocols.md for limitations.
 
 RC8 adds per-key model policies, estimated daily budget gates, CSV export, manual retention, paginated accounting, round-robin routing and per-provider timeouts. Budget checks are not hard spending caps; concurrent and in-flight requests may exceed them.
+
+Experimental PostgreSQL backend via GATEWAY_DATABASE_URL; SQLite remains default. Admin metrics and audit endpoints are available. See docs/enterprise.md.
