@@ -1,5 +1,6 @@
 """Self-hosted protocol-preserving AI gateway."""
 import os
+from pathlib import Path
 import json
 import secrets
 import storage
@@ -54,10 +55,7 @@ async def provider_status(request: Request):
 
 @app.get("/admin", response_class=HTMLResponse)
 async def dashboard():
-    return """<!doctype html><meta charset=utf-8><title>OmniAI Gateway</title>
-    <h1>OmniAI Gateway</h1><label>Gateway key <input id=k type=password></label>
-    <button id=b>Refresh statistics</button><pre id=o></pre>
-    <script>document.getElementById('b').onclick=async()=>{try{const r=await fetch('/admin/stats',{headers:{Authorization:'Bearer '+document.getElementById('k').value}});document.getElementById('o').textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById('o').textContent='Request failed'}}</script>"""
+    return Path(__file__).with_name("dashboard.html").read_text(encoding="utf-8")
 
 async def proxy(request, protocol):
     authorize(request)
