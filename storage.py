@@ -12,6 +12,7 @@ def database():
             db.execute("CREATE TABLE IF NOT EXISTS quota (period TEXT PRIMARY KEY, value INTEGER NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS api_keys (digest TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS disabled_providers (id TEXT PRIMARY KEY)")
+            db.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             yield db
     finally:
         db.close()
@@ -70,3 +71,15 @@ def set_provider_enabled(pid, enabled):
             db.execute("DELETE FROM disabled_providers WHERE id=?",(pid,))
         else:
             db.execute("INSERT OR IGNORE INTO disabled_providers VALUES (?)",(pid,))
+
+def get_setting(name):
+    with database() as db:
+        row=db.execute("SELECT value FROM settings WHERE name=?",(name,)).fetchone()
+        return row[0] if row else None
+
+def set_setting(name,value):
+    with database() as db:
+        if value is None:
+            db.execute("DELETE FROM settings WHERE name=?",(name,))
+        else:
+            db.execute("INSERT INTO settings VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",(name,value))
