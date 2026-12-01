@@ -1,40 +1,121 @@
-"""Minimal self-hosted gateway prototype. Non-streaming chat only."""
+"""Self-hosted protocol-preserving AI gateway."""
 import os
 import json
 import secrets
+from collections import Counter
 import httpx
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.1.0-dev")
+app = FastAPI(title="OmniAI Gateway", version="0.2.0-dev")
+stats = Counter()
+
+def authorize(request):
+    key = os.environ.get("GATEWAY_API_KEY", "")
+    supplied = request.headers.get("x-api-key") or request.headers.get("authorization", "").removeprefix("Bearer ")
+    if not key or not secrets.compare_digest(supplied, key):
+        raise HTTPException(401, "Invalid gateway credentials")
+
+def configured():
+    try:
+        providers = json.loads(os.environ.get("GATEWAY_PROVIDERS", "[]"))
+        if not isinstance(providers, list):
+            raise ValueError()
+        for p in providers:
+            if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
+                raise ValueError()
+        return providers
+    except (ValueError, TypeError):
+        raise HTTPException(503, "Invalid provider configuration")
 
 @app.get("/health")
 async def health():
     return {"status": "ok"}
 
+@app.get("/v1/models")
+async def models(request: Request):
+    authorize(request)
+    names = sorted({p.get("alias", p["model"]) for p in configured()} | {"auto"})
+    return {"object":"list","data":[{"id":n,"object":"model","owned_by":"gateway"} for n in names]}
+
+@app.get("/admin/stats")
+async def metrics(request: Request):
+    authorize(request)
+    return dict(stats)
+
+@app.get("/admin", response_class=HTMLResponse)
+async def dashboard():
+    return """<!doctype html><meta charset=utf-8><title>OmniAI Gateway</title>
+    <h1>OmniAI Gateway</h1><label>Gateway key <input id=k type=password></label>
+    <button id=b>Refresh statistics</button><pre id=o></pre>
+    <script>document.getElementById('b').onclick=async()=>{try{const r=await fetch('/admin/stats',{headers:{Authorization:'Bearer '+document.getElementById('k').value}});document.getElementById('o').textContent=JSON.stringify(await r.json(),null,2)}catch(e){document.getElementById('o').textContent='Request failed'}}</script>"""
+
+async def proxy(request, protocol):
+    authorize(request)
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "Invalid JSON")
+    if not isinstance(body, dict):
+        raise HTTPException(400, "Expected JSON object")
+    if body.get("stream") not in (None, False, True):
+        raise HTTPException(400, "Invalid stream flag")
+    model = body.get("model", "auto")
+    candidates = [p for p in configured() if p.get("protocol","openai")==protocol and model in ("auto",p["model"],p.get("alias"))]
+    stats["requests"] += 1
+    for p in candidates:
+        stats["attempts"] += 1
+        token = os.environ.get(p["key_env"], "")
+        headers = {}
+        if protocol == "anthropic":
+            headers["anthropic-version"] = request.headers.get("anthropic-version","2023-06-01")
+            if token:
+                headers["x-api-key"] = token
+        elif token:
+            headers["Authorization"] = "Bearer " + token
+        suffix = "/messages" if protocol == "anthropic" else "/chat/completions"
+        client = httpx.AsyncClient(timeout=60, follow_redirects=False)
+        try:
+            upstream = client.build_request("POST", p["base_url"].rstrip("/") + suffix, json={**body,"model":p["model"]}, headers=headers)
+            response = await client.send(upstream, stream=True)
+        except httpx.RequestError:
+            await client.aclose()
+            stats["fallbacks"] += 1
+            continue
+        if response.status_code in (408,429,500,502,503,504):
+            await response.aclose()
+            await client.aclose()
+            stats["fallbacks"] += 1
+            continue
+        if not response.is_success:
+            await response.aclose()
+            await client.aclose()
+            raise HTTPException(response.status_code, "Upstream rejected request")
+        if body.get("stream"):
+            async def chunks():
+                try:
+                    async for chunk in response.aiter_bytes():
+                        yield chunk
+                finally:
+                    await response.aclose()
+                    await client.aclose()
+            stats["accepted"] += 1
+            return StreamingResponse(chunks(), media_type="text/event-stream")
+        try:
+            await response.aread()
+            result = response.json()
+            stats["accepted"] += 1
+            return result
+        finally:
+            await response.aclose()
+            await client.aclose()
+    stats["unavailable"] += 1
+    raise HTTPException(503, "No configured provider available")
+
 @app.post("/v1/chat/completions")
 async def chat(request: Request):
-    key = os.environ.get("GATEWAY_API_KEY", "")
-    if not key or not secrets.compare_digest(request.headers.get("authorization", ""), "Bearer " + key):
-        raise HTTPException(401, "Invalid gateway credentials")
-    body = await request.json()
-    if not isinstance(body, dict) or body.get("stream"):
-        raise HTTPException(400, "Only non-streaming chat requests are supported")
-    try:
-        providers = json.loads(os.environ.get("GATEWAY_PROVIDERS", "[]"))
-    except ValueError:
-        raise HTTPException(503, "Invalid provider configuration")
-    async with httpx.AsyncClient(timeout=60, follow_redirects=False) as client:
-        for provider in providers:
-            payload = {**body, "model": provider["model"]}
-            token = os.environ.get(provider["key_env"], "")
-            headers = {"Authorization": "Bearer " + token} if token else {}
-            try:
-                response = await client.post(provider["base_url"].rstrip("/") + "/chat/completions", json=payload, headers=headers)
-                if response.status_code in (408, 429, 500, 502, 503, 504):
-                    continue
-                if response.is_success:
-                    return response.json()
-                raise HTTPException(response.status_code, "Upstream rejected request")
-            except httpx.RequestError:
-                continue
-    raise HTTPException(503, "No configured provider available")
+    return await proxy(request,"openai")
+
+@app.post("/v1/messages")
+async def messages(request: Request):
+    return await proxy(request,"anthropic")
