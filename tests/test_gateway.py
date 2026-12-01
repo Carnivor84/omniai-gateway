@@ -81,3 +81,13 @@ def test_invalid_stream_type(client):
 
 def test_invalid_model(client):
     assert client.post("/v1/chat/completions",headers=AUTH,json={"model":[]}).status_code==400
+
+def test_provider_config_persistence(client):
+    p=[{"base_url":"https://example.test/v1","model":"new","key_env":"TEST"}]
+    assert client.put("/admin/config/providers",headers=AUTH,json=p).status_code==200
+    assert client.get("/admin/config/providers",headers=AUTH).json()==p
+    assert client.put("/admin/config/providers",headers=AUTH,json=[{"secret":"bad"}]).status_code==400
+    assert client.get("/admin/config/providers",headers=AUTH).json()==p
+    assert client.get("/admin/config/providers").status_code==401
+    assert client.delete("/admin/config/providers",headers=AUTH).status_code==200
+    assert client.get("/admin/config/providers",headers=AUTH).json()==[]
