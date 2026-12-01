@@ -3,11 +3,13 @@ import os
 import json
 import secrets
 import storage
+import routing
+import time
 import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.3.0-dev")
+app = FastAPI(title="OmniAI Gateway", version="0.4.0-dev")
 
 
 def authorize(request):
@@ -43,6 +45,11 @@ async def metrics(request: Request):
     authorize(request)
     return storage.snapshot()
 
+@app.get("/admin/providers")
+async def provider_status(request: Request):
+    authorize(request)
+    return routing.report(configured())
+
 @app.get("/admin", response_class=HTMLResponse)
 async def dashboard():
     return """<!doctype html><meta charset=utf-8><title>OmniAI Gateway</title>
@@ -65,7 +72,8 @@ async def proxy(request, protocol):
     if not storage.admit():
         raise HTTPException(429, "Gateway request quota exceeded")
     storage.increment("requests")
-    for p in candidates:
+    for p in routing.order(candidates):
+        started = time.monotonic()
         storage.increment("attempts")
         token = os.environ.get(p["key_env"], "")
         headers = {}
@@ -82,17 +90,20 @@ async def proxy(request, protocol):
             response = await client.send(upstream, stream=True)
         except httpx.RequestError:
             await client.aclose()
+            routing.failure(p)
             storage.increment("fallbacks")
             continue
         if response.status_code in (408,429,500,502,503,504):
             await response.aclose()
             await client.aclose()
+            routing.failure(p)
             storage.increment("fallbacks")
             continue
         if not response.is_success:
             await response.aclose()
             await client.aclose()
             raise HTTPException(response.status_code, "Upstream rejected request")
+        routing.success(p, time.monotonic()-started)
         if body.get("stream"):
             async def chunks():
                 try:
