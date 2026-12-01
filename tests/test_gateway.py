@@ -91,3 +91,30 @@ def test_provider_config_persistence(client):
     assert client.get("/admin/config/providers").status_code==401
     assert client.delete("/admin/config/providers",headers=AUTH).status_code==200
     assert client.get("/admin/config/providers",headers=AUTH).json()==[]
+
+def test_vertex_provider_requires_https_and_translation(client,monkeypatch):
+    base={"base_url":"https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/google","model":"gemini-test","key_env":"VERTEX_TOKEN","protocol":"vertex","allow_translation":True}
+    import json
+    monkeypatch.setenv("GATEWAY_PROVIDERS",json.dumps([base]))
+    assert client.get("/v1/models",headers=AUTH).status_code==200
+    for bad in ({**base,"allow_translation":False},{**base,"base_url":"http://example.test/v1"}):
+        monkeypatch.setenv("GATEWAY_PROVIDERS",json.dumps([bad]))
+        assert client.get("/v1/models",headers=AUTH).status_code==503
+
+
+def test_vertex_chat_uses_bearer_and_native_endpoint(client,monkeypatch):
+    import json
+    monkeypatch.setenv("VERTEX_TOKEN","oauth-test-token")
+    monkeypatch.setenv("GATEWAY_PROVIDERS",json.dumps([{"base_url":"https://us-central1-aiplatform.googleapis.com/v1/projects/p/locations/us-central1/publishers/google","model":"gemini-test","key_env":"VERTEX_TOKEN","protocol":"vertex","allow_translation":True}]))
+    original=httpx.AsyncClient
+    def handler(request):
+        assert request.url.path.endswith("/models/gemini-test:generateContent")
+        assert request.headers["authorization"]=="Bearer oauth-test-token"
+        assert "x-goog-api-key" not in request.headers
+        payload=json.loads(request.content)
+        assert payload["contents"]==[{"role":"user","parts":[{"text":"Hello"}]}]
+        return httpx.Response(200,json={"candidates":[{"content":{"parts":[{"text":"Hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":1,"totalTokenCount":3}})
+    monkeypatch.setattr(gateway.httpx,"AsyncClient",lambda **kw:original(transport=httpx.MockTransport(handler),**kw))
+    result=client.post("/v1/chat/completions",headers=AUTH,json={"model":"gemini-test","messages":[{"role":"user","content":"Hello"}]})
+    assert result.status_code==200
+    assert result.json()["choices"][0]["message"]["content"]=="Hi"
