@@ -15,7 +15,7 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.2")
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.3")
 
 
 def authorize(request, admin=True):
@@ -38,9 +38,9 @@ def configured(include_disabled=False, override=None):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million"}:
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses"}:
                 raise ValueError()
-            if "allow_translation" in p and type(p["allow_translation"]) is not bool:
+            if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
                 raise ValueError()
             url = urlsplit(p["base_url"])
             if url.scheme not in ("http","https") or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -166,11 +166,18 @@ async def proxy(request, protocol):
     if not isinstance(model,str) or not model:
         raise HTTPException(400,"Invalid model")
     candidates = [p for p in configured() if (p.get("protocol","openai")==protocol or (p.get("allow_translation") is True and not body.get("stream"))) and model in ("auto",p["model"],p.get("alias"))]
+    privacy=request.headers.get("x-gateway-privacy","standard")
+    if privacy not in ("standard","private"):
+        raise HTTPException(400,"Invalid privacy policy")
+    if privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1":
+        candidates=[p for p in candidates if p.get("private") is True]
+    if protocol=="responses":
+        candidates=[p for p in configured() if p.get("protocol","openai")=="openai" and p.get("responses") is True and model in ("auto",p["model"],p.get("alias")) and (not (privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1") or p.get("private") is True)]
     if not storage.admit(principal):
         raise HTTPException(429, "Gateway request quota exceeded")
     storage.increment("requests")
     for p in routing.order(candidates):
-        target = p.get("protocol","openai")
+        target = "responses" if protocol=="responses" else p.get("protocol","openai")
         try:
             payload = translation.convert(body,protocol,target)
         except ValueError:
@@ -187,7 +194,7 @@ async def proxy(request, protocol):
                 headers["anthropic-beta"] = request.headers["anthropic-beta"]
         elif token:
             headers["Authorization"] = "Bearer " + token
-        suffix = "/messages" if target == "anthropic" else "/chat/completions"
+        suffix = {"anthropic":"/messages","openai":"/chat/completions","responses":"/responses"}[target]
         client = httpx.AsyncClient(timeout=60, follow_redirects=False)
         try:
             upstream = client.build_request("POST", p["base_url"].rstrip("/") + suffix, json={**payload,"model":p["model"]}, headers=headers)
@@ -247,3 +254,7 @@ async def chat(request: Request):
 @app.post("/v1/messages")
 async def messages(request: Request):
     return await proxy(request,"anthropic")
+
+@app.post("/v1/responses")
+async def responses(request: Request):
+    return await proxy(request,"responses")
