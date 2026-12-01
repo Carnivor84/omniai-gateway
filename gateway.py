@@ -15,7 +15,7 @@ import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.1")
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.2")
 
 
 def authorize(request, admin=True):
@@ -30,13 +30,17 @@ def authorize(request, admin=True):
             return digest
     raise HTTPException(401, "Invalid gateway credentials")
 
-def configured(include_disabled=False):
+def configured(include_disabled=False, override=None):
     try:
-        providers = json.loads(os.environ.get("GATEWAY_PROVIDERS", "[]"))
+        providers = json.loads(override if override is not None else (storage.get_setting("providers") or os.environ.get("GATEWAY_PROVIDERS", "[]")))
         if not isinstance(providers, list):
             raise ValueError()
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
+                raise ValueError()
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million"}:
+                raise ValueError()
+            if "allow_translation" in p and type(p["allow_translation"]) is not bool:
                 raise ValueError()
             url = urlsplit(p["base_url"])
             if url.scheme not in ("http","https") or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -55,6 +59,29 @@ def configured(include_disabled=False):
 
 def provider_id(p):
     return hashlib.sha256(json.dumps(routing.identity(p)).encode()).hexdigest()
+
+@app.get("/admin/config/providers")
+async def read_provider_config(request: Request):
+    authorize(request)
+    return configured(True)
+
+@app.put("/admin/config/providers")
+async def write_provider_config(request: Request):
+    authorize(request)
+    try:
+        body=await request.json()
+        raw=json.dumps(body,allow_nan=False)
+        configured(True,override=raw)
+    except (ValueError,TypeError,HTTPException):
+        raise HTTPException(400,"Invalid provider configuration")
+    storage.set_setting("providers",raw)
+    return {"saved":True}
+
+@app.delete("/admin/config/providers")
+async def reset_provider_config(request: Request):
+    authorize(request)
+    storage.set_setting("providers",None)
+    return {"reset":True}
 
 @app.put("/admin/providers/{pid}/enabled")
 async def enable_provider(pid: str, request: Request):
