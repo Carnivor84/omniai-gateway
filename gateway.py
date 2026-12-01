@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.5")
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.6")
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
@@ -194,7 +194,7 @@ async def proxy(request, protocol):
         target = "responses" if protocol=="responses" else p.get("protocol","openai")
         try:
             payload = translation.convert(body,protocol,target)
-        except ValueError:
+        except (ValueError,TypeError,KeyError,AttributeError):
             continue
         started = time.monotonic()
         storage.increment("attempts")
