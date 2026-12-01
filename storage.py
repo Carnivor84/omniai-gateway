@@ -19,6 +19,7 @@ def database():
             db.execute("CREATE TABLE IF NOT EXISTS disabled_providers (id TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS user_usage (principal TEXT, day TEXT, model TEXT, metric TEXT, value BIGINT NOT NULL, PRIMARY KEY(principal,day,model,metric))")
+            db.execute("CREATE TABLE IF NOT EXISTS budget_holds (id TEXT PRIMARY KEY, principal TEXT NOT NULL, day TEXT NOT NULL, amount BIGINT NOT NULL)")
             yield db
     finally:
         db.close()
@@ -153,3 +154,35 @@ def audit_page(limit=100):
     with database() as db:
         db.execute("CREATE TABLE IF NOT EXISTS audit_events (ts BIGINT, actor TEXT, event TEXT, target TEXT)")
         return [dict(zip(("ts","actor","event","target"),row)) for row in db.execute("SELECT ts,actor,event,target FROM audit_events ORDER BY ts DESC LIMIT ?",(limit,))]
+
+def reserve_budget(principal,amount,limit):
+    import uuid
+    if type(amount) is not int or type(limit) is not int or not 0<=amount<=limit<=2**63-1:
+        return None
+    day=time.strftime("%Y-%m-%d",time.gmtime())
+    hold=uuid.uuid4().hex
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        spent=db.execute("SELECT COALESCE(SUM(value),0) FROM user_usage WHERE principal=? AND day=? AND metric='estimated_cost_usd_nanos'",(principal,day)).fetchone()[0]
+        pending=db.execute("SELECT COALESCE(SUM(amount),0) FROM budget_holds WHERE principal=? AND day=?",(principal,day)).fetchone()[0]
+        if spent+pending+amount>limit:
+            return None
+        db.execute("INSERT INTO budget_holds VALUES (?,?,?,?)",(hold,principal,day,amount))
+    return hold
+
+def release_budget(hold):
+    with database() as db:
+        db.execute("DELETE FROM budget_holds WHERE id=?",(hold,))
+
+def settle_budget(hold,model,actual):
+    if type(actual) is not int or not 0<=actual<=2**63-1:
+        raise ValueError("Invalid actual cost")
+    with database() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row=db.execute("SELECT principal,day FROM budget_holds WHERE id=?",(hold,)).fetchone()
+        if row is None:
+            return False
+        db.execute("INSERT INTO user_usage VALUES (?,?,?,?,?) ON CONFLICT(principal,day,model,metric) DO UPDATE SET value=user_usage.value+excluded.value",(row[0],row[1],model,"estimated_cost_usd_nanos",actual))
+        db.execute("INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=counters.value+excluded.value",("estimated_cost_usd_nanos",actual))
+        db.execute("DELETE FROM budget_holds WHERE id=?",(hold,))
+        return True
