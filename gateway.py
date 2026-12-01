@@ -363,7 +363,7 @@ async def proxy(request, protocol):
         target = "responses" if protocol=="responses" else p.get("protocol","openai")
         try:
             if target=="gemini":
-                if protocol!="openai" or body.get("stream"):
+                if protocol!="openai":
                     continue
                 payload=provider_adapters.gemini_request(body)
             elif body.get("stream") and protocol!=target:
@@ -408,7 +408,7 @@ async def proxy(request, protocol):
                 headers["x-goog-api-key"]=token
         elif token:
             headers["Authorization"] = "Bearer " + token
-        suffix = ("/models/"+quote(p["model"],safe="")+":generateContent") if target=="gemini" else {"anthropic":"/messages","openai":"/chat/completions","responses":"/responses"}[target]
+        suffix = ("/models/"+quote(p["model"],safe="")+(":streamGenerateContent?alt=sse" if body.get("stream") else ":generateContent")) if target=="gemini" else {"anthropic":"/messages","openai":"/chat/completions","responses":"/responses"}[target]
         upstream_url=p["base_url"].rstrip("/") + suffix
         if p.get("azure_api_version"):
             if target!="openai":
@@ -446,8 +446,12 @@ async def proxy(request, protocol):
                         async for chunk in response.aiter_bytes():
                             meter.feed(chunk)
                             yield chunk
-                    async for chunk in stream_translation.convert(metered(),target,protocol,p["model"]):
-                        yield chunk
+                    if target=="gemini":
+                        async for chunk in provider_adapters.gemini_stream(response,p["model"],meter.usage):
+                            yield chunk
+                    else:
+                        async for chunk in stream_translation.convert(metered(),target,protocol,p["model"]):
+                            yield chunk
                 finally:
                     await response.aclose()
                     await client.aclose()
@@ -614,10 +618,18 @@ async def discover_models(request:Request):
             token=os.getenv(p["key_env"],"")
             headers=({"x-api-key":token,"anthropic-version":"2023-06-01"} if identity[2]=="anthropic" else {"Authorization":"Bearer "+token}) if token else {}
             try:
+                if identity[2]=="gemini":
+                    headers={"x-goog-api-key":token} if token else {}
+                if p.get("azure_api_version"):
+                    results.append({"provider":provider_id(p),"models":[p["model"]],"source":"configured deployment"})
+                    continue
                 response=await client.get(p["base_url"].rstrip("/")+"/models",headers=headers)
                 response.raise_for_status()
                 data=response.json()
-                models=[m["id"] for m in data.get("data",[]) if isinstance(m,dict) and isinstance(m.get("id"),str)]
+                if identity[2]=="gemini":
+                    models=[m["name"].removeprefix("models/") for m in data.get("models",[]) if isinstance(m,dict) and isinstance(m.get("name"),str) and "generateContent" in m.get("supportedGenerationMethods",[])]
+                else:
+                    models=[m["id"] for m in data.get("data",[]) if isinstance(m,dict) and isinstance(m.get("id"),str)]
                 results.append({"provider":provider_id(p),"models":models})
             except (httpx.HTTPError,ValueError,TypeError,AttributeError):
                 results.append({"provider":provider_id(p),"error":"Discovery unavailable"})
