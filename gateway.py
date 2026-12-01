@@ -84,7 +84,7 @@ def configured(include_disabled=False, override=None):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window"}:
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window","image_usd_per_unit","speech_usd_per_character","transcription_usd_per_request","rerank_usd_per_request"}:
                 raise ValueError()
             if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
                 raise ValueError()
@@ -104,7 +104,7 @@ def configured(include_disabled=False, override=None):
                     raise ValueError()
             if "timeout_seconds" in p and (type(p["timeout_seconds"]) not in (int,float) or not 1<=p["timeout_seconds"]<=600):
                 raise ValueError()
-            for field in ("cost_rank","input_usd_per_million","output_usd_per_million"):
+            for field in ("cost_rank","input_usd_per_million","output_usd_per_million","image_usd_per_unit","speech_usd_per_character","transcription_usd_per_request","rerank_usd_per_request"):
                 if field in p and (type(p[field]) not in (int,float) or not math.isfinite(p[field]) or p[field]<0):
                     raise ValueError()
         disabled = storage.disabled_providers()
@@ -519,6 +519,7 @@ async def specialized(request,capability):
         routing.success(p,time.monotonic()-started)
         storage.increment("accepted")
         if capability=="audio_speech":
+            accounting.record_units(p,principal,"speech_characters",len(body.get("input","")) if isinstance(body.get("input"),str) else 0,"speech_usd_per_character")
             media=result.headers.get("content-type","application/octet-stream").split(";")[0]
             if not (media.startswith("audio/") or media=="application/octet-stream"):
                 raise HTTPException(502,"Unexpected audio response")
@@ -529,6 +530,10 @@ async def specialized(request,capability):
             raise HTTPException(502,"Invalid upstream JSON")
         if isinstance(data,dict):
             accounting.record(data.get("usage",{}),p,principal)
+            if capability=="images" and isinstance(data.get("data"),list):
+                accounting.record_units(p,principal,"generated_images",len(data["data"]),"image_usd_per_unit")
+        if capability=="rerank":
+            accounting.record_units(p,principal,"rerank_requests",1,"rerank_usd_per_request")
         return data
     storage.increment("unavailable")
     raise HTTPException(503,"No compatible provider available")
@@ -624,6 +629,7 @@ async def transcriptions(request:Request):
                 raise HTTPException(result.status_code,"Upstream rejected request")
             routing.success(p,time.monotonic()-started)
             storage.increment("accepted")
+            accounting.record_units(p,principal,"transcription_requests",1,"transcription_usd_per_request")
             media=result.headers.get("content-type","").split(";")[0]
             if media=="application/json":
                 try:
