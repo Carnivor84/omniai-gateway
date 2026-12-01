@@ -4,17 +4,19 @@ import json
 import secrets
 import storage
 import routing
+import accounting
 import time
 import httpx
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 
-app = FastAPI(title="OmniAI Gateway", version="0.4.0-dev")
+app = FastAPI(title="OmniAI Gateway", version="0.5.0-dev")
 
 
 def authorize(request):
     key = os.environ.get("GATEWAY_API_KEY", "")
-    supplied = request.headers.get("x-api-key") or request.headers.get("authorization", "").removeprefix("Bearer ")
+    auth = request.headers.get("authorization", "")
+    supplied = request.headers.get("x-api-key") or (auth[7:] if auth.startswith("Bearer ") else "")
     if not key or not secrets.compare_digest(supplied, key):
         raise HTTPException(401, "Invalid gateway credentials")
 
@@ -81,6 +83,8 @@ async def proxy(request, protocol):
             headers["anthropic-version"] = request.headers.get("anthropic-version","2023-06-01")
             if token:
                 headers["x-api-key"] = token
+            if request.headers.get("anthropic-beta"):
+                headers["anthropic-beta"] = request.headers["anthropic-beta"]
         elif token:
             headers["Authorization"] = "Bearer " + token
         suffix = "/messages" if protocol == "anthropic" else "/chat/completions"
@@ -106,22 +110,22 @@ async def proxy(request, protocol):
         routing.success(p, time.monotonic()-started)
         if body.get("stream"):
             async def chunks():
+                meter = accounting.SSEUsage()
                 try:
                     async for chunk in response.aiter_bytes():
+                        meter.feed(chunk)
                         yield chunk
                 finally:
                     await response.aclose()
                     await client.aclose()
+                    accounting.record(meter.usage,p)
             storage.increment("accepted")
             return StreamingResponse(chunks(), media_type="text/event-stream")
         try:
             await response.aread()
             result = response.json()
             usage = result.get("usage", {}) if isinstance(result, dict) else {}
-            for name in ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens"):
-                value = usage.get(name, 0) if isinstance(usage, dict) else 0
-                if isinstance(value, int) and value >= 0:
-                    storage.increment(name, value)
+            accounting.record(usage,p)
             storage.increment("accepted")
             return result
         finally:
