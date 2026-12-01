@@ -19,6 +19,7 @@ import routing
 import capabilities
 import distributed
 import accounting
+import budget
 import translation
 import stream_translation
 import time
@@ -56,7 +57,7 @@ async def lifespan(app):
         task.cancel()
         await asyncio.gather(task,return_exceptions=True)
 
-app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.10",lifespan=lifespan)
+app = FastAPI(title="OmniAI Gateway", version="1.0.0-rc.11",lifespan=lifespan)
 ui_dir = Path(__file__).with_name("frontend") / "dist"
 if ui_dir.is_dir():
     app.mount("/ui", StaticFiles(directory=ui_dir, html=True), name="ui")
@@ -472,6 +473,22 @@ async def messages(request: Request):
 async def responses(request: Request):
     return await proxy(request,"responses")
 
+def precharge_specialized(provider,principal,policy,capability,body):
+    if "daily_budget_usd" not in policy:
+        return provider
+    try:
+        amount=budget.estimate(provider,capability,body)
+        limit=budget.nanos(policy["daily_budget_usd"],1)
+    except (ValueError,TypeError,KeyError,ArithmeticError):
+        raise HTTPException(403,"No reliable configured cost estimate")
+    hold=storage.reserve_budget(principal,amount,limit)
+    if hold is None:
+        raise HTTPException(429,"Daily budget exceeded")
+    # Charge the configured estimate before dispatch; uncertain failures remain charged.
+    if not storage.settle_budget(hold,provider["model"],amount):
+        raise HTTPException(503,"Budget settlement unavailable")
+    return {k:(0 if "_usd_per_" in k else v) for k,v in provider.items()}
+
 SPECIALIZED={"embeddings":"/embeddings","images":"/images/generations","rerank":"/rerank","audio_speech":"/audio/speech"}
 
 async def specialized(request,capability):
@@ -489,17 +506,18 @@ async def specialized(request,capability):
     providers=[p for p in configured() if p.get("protocol","openai")=="openai" and capability in p.get("capabilities",[]) and model in ("auto",p["model"],p.get("alias"))]
     if privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1":
         providers=[p for p in providers if p.get("private") is True]
+    policy={}
     if principal!="admin":
         policy=json.loads(storage.get_setting("policy:"+principal) or "{}")
         if "models" in policy:
             providers=[p for p in providers if p["model"] in policy["models"]]
-        if "daily_budget_usd" in policy:
-            raise HTTPException(403,"Specialized endpoints unavailable for budget-limited keys until cost accounting is supported")
+
     if not storage.admit(principal):
         raise HTTPException(429,"Gateway request quota exceeded")
     storage.increment("requests")
     storage.user_increment(principal,model,"requests")
     for p in routing.order(providers):
+        p=precharge_specialized(p,principal,policy,capability,body)
         token=os.getenv(p["key_env"],"")
         headers={"Authorization":"Bearer "+token} if token else {}
         storage.increment("attempts")
@@ -599,18 +617,19 @@ async def transcriptions(request:Request):
         providers=[p for p in configured() if p.get("protocol","openai")=="openai" and "audio_transcription" in p.get("capabilities",[]) and model in ("auto",p["model"],p.get("alias"))]
         if privacy=="private" or os.getenv("GATEWAY_PRIVATE_ONLY")=="1":
             providers=[p for p in providers if p.get("private") is True]
+        policy={}
         if principal!="admin":
             policy=json.loads(storage.get_setting("policy:"+principal) or "{}")
             if "models" in policy:
                 providers=[p for p in providers if p["model"] in policy["models"]]
-            if "daily_budget_usd" in policy:
-                raise HTTPException(403,"Audio accounting not supported for budget-limited keys")
+
         if not storage.admit(principal):
             raise HTTPException(429,"Gateway request quota exceeded")
         storage.increment("requests")
         storage.user_increment(principal,model,"requests")
         fields={k:v for k,v in form.items() if k in ("language","prompt","response_format","temperature") and isinstance(v,str)}
         for p in routing.order(providers):
+            p=precharge_specialized(p,principal,policy,"audio_transcription",{})
             token=os.getenv(p["key_env"],"")
             headers={"Authorization":"Bearer "+token} if token else {}
             storage.increment("attempts")
