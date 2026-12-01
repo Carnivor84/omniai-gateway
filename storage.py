@@ -5,22 +5,27 @@ from contextlib import contextmanager
 
 @contextmanager
 def database():
-    db = sqlite3.connect(os.environ.get("GATEWAY_DB", "gateway.sqlite3"), timeout=10)
+    dsn=os.getenv("GATEWAY_DATABASE_URL")
+    if dsn:
+        import psycopg
+        db=PostgresAdapter(psycopg.connect(dsn))
+    else:
+        db = sqlite3.connect(os.environ.get("GATEWAY_DB", "gateway.sqlite3"), timeout=10)
     try:
         with db:
-            db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS quota (period TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value BIGINT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS quota (period TEXT PRIMARY KEY, value BIGINT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS api_keys (digest TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS disabled_providers (id TEXT PRIMARY KEY)")
             db.execute("CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS user_usage (principal TEXT, day TEXT, model TEXT, metric TEXT, value INTEGER NOT NULL, PRIMARY KEY(principal,day,model,metric))")
+            db.execute("CREATE TABLE IF NOT EXISTS user_usage (principal TEXT, day TEXT, model TEXT, metric TEXT, value BIGINT NOT NULL, PRIMARY KEY(principal,day,model,metric))")
             yield db
     finally:
         db.close()
 
 def increment(name, amount=1):
     with database() as db:
-        db.execute("INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=value+excluded.value",(name,amount))
+        db.execute("INSERT INTO counters VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=counters.value+excluded.value",(name,amount))
 
 def snapshot():
     with database() as db:
@@ -42,7 +47,7 @@ def admit(principal="admin"):
             if limit > 0 and row and row[0] >= limit:
                 return False
         for period, _ in periods:
-            db.execute("INSERT INTO quota VALUES (?,1) ON CONFLICT(period) DO UPDATE SET value=value+1",(period,))
+            db.execute("INSERT INTO quota VALUES (?,1) ON CONFLICT(period) DO UPDATE SET value=quota.value+1",(period,))
         db.execute("DELETE FROM quota WHERE period LIKE 'm:%' AND period != ?",("m:"+str(now//60),))
         db.execute("DELETE FROM quota WHERE period LIKE 'd:%' AND period != ?",("d:"+str(now//86400),))
         db.execute("DELETE FROM quota WHERE period LIKE 'u:%' AND period NOT LIKE ?",("%:"+str(now//60),))
@@ -91,7 +96,7 @@ def set_setting(name,value):
 def user_increment(principal,model,metric,value=1):
     day=time.strftime("%Y-%m-%d",time.gmtime())
     with database() as db:
-        db.execute("INSERT INTO user_usage VALUES (?,?,?,?,?) ON CONFLICT(principal,day,model,metric) DO UPDATE SET value=value+excluded.value",(principal,day,model,metric,value))
+        db.execute("INSERT INTO user_usage VALUES (?,?,?,?,?) ON CONFLICT(principal,day,model,metric) DO UPDATE SET value=user_usage.value+excluded.value",(principal,day,model,metric,value))
 
 def user_usage(principal=None):
     with database() as db:
@@ -119,3 +124,32 @@ def purge_usage(days):
 def daily_cost(principal):
     with database() as db:
         return db.execute("SELECT COALESCE(SUM(value),0) FROM user_usage WHERE principal=? AND day=? AND metric='estimated_cost_usd_nanos'",(principal,time.strftime("%Y-%m-%d",time.gmtime()))).fetchone()[0]
+
+class PostgresAdapter:
+    def __init__(self,conn):
+        self.conn=conn
+    def __enter__(self):
+        return self
+    def __exit__(self,kind,value,tb):
+        if kind:
+            self.conn.rollback()
+        else:
+            self.conn.commit()
+    def close(self):
+        self.conn.close()
+    def execute(self,sql,args=()):
+        if sql=="BEGIN IMMEDIATE":
+            return self.conn.execute("SELECT pg_advisory_xact_lock(827341)")
+        if sql.startswith("INSERT OR IGNORE"):
+            sql=sql.replace("INSERT OR IGNORE","INSERT")+" ON CONFLICT DO NOTHING"
+        return self.conn.execute(sql.replace("?","%s"),args)
+
+def audit(actor,event,target=""):
+    with database() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS audit_events (ts BIGINT, actor TEXT, event TEXT, target TEXT)")
+        db.execute("INSERT INTO audit_events VALUES (?,?,?,?)",(int(time.time()),actor,event,target))
+
+def audit_page(limit=100):
+    with database() as db:
+        db.execute("CREATE TABLE IF NOT EXISTS audit_events (ts BIGINT, actor TEXT, event TEXT, target TEXT)")
+        return [dict(zip(("ts","actor","event","target"),row)) for row in db.execute("SELECT ts,actor,event,target FROM audit_events ORDER BY ts DESC LIMIT ?",(limit,))]
