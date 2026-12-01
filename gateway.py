@@ -21,6 +21,7 @@ import distributed
 import accounting
 import budget
 import provider_adapters
+import bedrock_runtime
 from urllib.parse import quote
 import translation
 import stream_translation
@@ -87,7 +88,7 @@ def configured(include_disabled=False, override=None):
         for p in providers:
             if not isinstance(p, dict) or not all(isinstance(p.get(k), str) and p[k] for k in ("base_url", "model", "key_env")):
                 raise ValueError()
-            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window","image_usd_per_unit","speech_usd_per_character","transcription_usd_per_request","rerank_usd_per_request","tokenizer","azure_api_version"}:
+            if set(p)-{"base_url","model","key_env","alias","protocol","allow_translation","cost_rank","input_usd_per_million","output_usd_per_million","private","responses","timeout_seconds","retries","cache_ttl_seconds","capabilities","context_window","image_usd_per_unit","speech_usd_per_character","transcription_usd_per_request","rerank_usd_per_request","tokenizer","azure_api_version","aws_region"}:
                 raise ValueError()
             if any(k in p and type(p[k]) is not bool for k in ("allow_translation","private","responses")):
                 raise ValueError()
@@ -100,9 +101,13 @@ def configured(include_disabled=False, override=None):
             url = urlsplit(p["base_url"])
             if url.scheme not in ("http","https") or not url.hostname or url.username or url.password or url.query or url.fragment:
                 raise ValueError()
-            if p.get("protocol","openai") not in ("openai","anthropic","gemini","vertex"):
+            if p.get("protocol","openai") not in ("openai","anthropic","gemini","vertex","bedrock"):
                 raise ValueError()
             if p.get("protocol") in ("gemini","vertex") and (url.scheme!="https" or not p.get("allow_translation")):
+                raise ValueError()
+            if "aws_region" in p and (p.get("protocol")!="bedrock" or not isinstance(p["aws_region"],str) or not __import__("re").fullmatch(r"[a-z]{2}-[a-z]+-\\d",p["aws_region"])):
+                raise ValueError()
+            if p.get("protocol")=="bedrock" and ("aws_region" not in p or url.scheme!="https" or not p.get("allow_translation")):
                 raise ValueError()
             if "azure_api_version" in p and (p.get("protocol","openai")!="openai" or url.scheme!="https" or not isinstance(p["azure_api_version"],str) or not __import__("re").fullmatch(r"\d{4}-\d{2}-\d{2}(?:-preview)?",p["azure_api_version"])):
                 raise ValueError()
@@ -362,7 +367,11 @@ async def proxy(request, protocol):
     for p in [p for p in routing.order(candidates) for _ in range(1+p.get("retries",0))]:
         target = "responses" if protocol=="responses" else p.get("protocol","openai")
         try:
-            if target in ("gemini","vertex"):
+            if target=="bedrock":
+                if protocol!="openai" or body.get("stream"):
+                    continue
+                payload=provider_adapters.bedrock_request(body)
+            elif target in ("gemini","vertex"):
                 if protocol!="openai":
                     continue
                 payload=provider_adapters.gemini_request(body)
@@ -395,6 +404,20 @@ async def proxy(request, protocol):
         started = time.monotonic()
         storage.increment("attempts")
         storage.user_increment(principal,p["model"],"attempts")
+        if target=="bedrock":
+            try:
+                result=await bedrock_runtime.aconverse(p["model"],p["aws_region"],body,p.get("timeout_seconds",60))
+            except (ValueError,TypeError,KeyError):
+                continue
+            except Exception:
+                routing.failure(p)
+                storage.increment("fallbacks")
+                logging.getLogger("omniai").warning(json.dumps({"event":"bedrock_upstream_failure","provider":provider_id(p)}))
+                continue
+            routing.success(p,time.monotonic()-started)
+            accounting.record(result.get("usage",{}),p,principal)
+            storage.increment("accepted")
+            return result
         token = os.environ.get(p["key_env"], "")
         headers = {}
         if target == "anthropic":
